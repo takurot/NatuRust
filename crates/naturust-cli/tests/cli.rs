@@ -382,3 +382,54 @@ fn a_closed_pipe_named_by_path_also_ends_the_run_quietly() {
     assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
     assert!(stderr.is_empty(), "stderr: {stderr}");
 }
+
+#[test]
+fn experimental_v2_is_an_explicit_model_choice() {
+    let csv = sample(35);
+    let bytes = csv.as_bytes();
+    let options = ["-", "--volume", "400", "--adult"];
+    let original = run(&options, bytes);
+    let explicit = run(&["-", "--volume", "400", "--adult", "--model", "v1"], bytes);
+    let trial = run(
+        &[
+            "-",
+            "--volume",
+            "400",
+            "--adult",
+            "--model",
+            "experimental-v2",
+        ],
+        bytes,
+    );
+    let trial = stdout(&trial);
+    assert_eq!(stdout(&original), stdout(&explicit));
+    assert_eq!(trial.lines().count(), 36);
+    assert_eq!(trial.lines().next(), stdout(&original).lines().next());
+    assert_ne!(trial, stdout(&original));
+
+    let missing_adult = run(
+        &["-", "--volume", "400", "--model", "experimental-v2"],
+        bytes,
+    );
+    assert_fails(&missing_adult, "pass --adult to confirm");
+}
+
+#[test]
+fn experimental_v2_accepts_csv_intervals_at_ten_hertz() {
+    let options = [
+        "-",
+        "--volume",
+        "400",
+        "--adult",
+        "--model",
+        "experimental-v2",
+    ];
+    for offset in [0.0, 1_700_000_000.0] {
+        let csv = (0..9).fold(sample(9), |csv, i| {
+            set_cell(&csv, i + 1, 0, &format!("{:.1}", offset + i as f64 / 10.0))
+        });
+        assert_eq!(stdout(&run(&options, csv.as_bytes())).lines().count(), 10);
+        let too_long = set_cell(&csv, 9, 0, &format!("{:.6}", offset + 0.800001));
+        assert_fails(&run(&options, too_long.as_bytes()), "0.1");
+    }
+}

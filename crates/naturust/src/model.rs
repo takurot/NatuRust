@@ -1,6 +1,6 @@
 //! `SwayModel`, following the step order of docs/SPEC.md 4.2.
 use crate::coefficients::{self, coefficients, Coefficients, OUTPUTS};
-use crate::dynamics::Dynamics;
+use crate::dynamics::{DissipationBranch, Dynamics};
 use crate::history::History;
 use crate::math::{cross, lag, weighted_sums};
 use crate::readout::read;
@@ -12,6 +12,9 @@ use crate::{
 const MAX_DT: f64 = 3600.0;
 const MAX_ARM: f64 = 1.00001;
 const FORCE_LAG: f64 = 0.015;
+const DRIVE_LIMITS: [f64; 9] = [
+    100.0, 100.0, 100.0, 40.0, 40.0, 40.0, 1000.0, 1000.0, 1000.0,
+];
 
 /// Displacement of 19 surface points on one breast of an adult body.
 ///
@@ -40,7 +43,7 @@ impl std::fmt::Debug for SwayModel {
     }
 }
 
-fn check_tuning(softness: f64, damping: f64) -> Result<(), Error> {
+pub(crate) fn check_tuning(softness: f64, damping: f64) -> Result<(), Error> {
     for (name, value, range) in [
         ("softness", softness, SOFTNESS_RANGE),
         ("damping", damping, DAMPING_RANGE),
@@ -52,7 +55,7 @@ fn check_tuning(softness: f64, damping: f64) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_dt(dt: f64, frame: Option<usize>) -> Result<(), Error> {
+pub(crate) fn check_dt(dt: f64, frame: Option<usize>) -> Result<(), Error> {
     let invalid = |reason| Err(Error::InvalidStep { frame, reason });
     if !(dt > 0.0 && dt.is_finite()) {
         return invalid("dt must be positive and finite");
@@ -63,7 +66,7 @@ fn check_dt(dt: f64, frame: Option<usize>) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_input(drive: &[f64; 9], arm: f64, frame: Option<usize>) -> Result<(), Error> {
+pub(crate) fn check_input(drive: &[f64; 9], arm: f64, frame: Option<usize>) -> Result<(), Error> {
     if !(arm.is_finite() && drive.iter().all(|x| x.is_finite())) {
         return Err(Error::InvalidStep {
             frame,
@@ -76,13 +79,64 @@ fn check_input(drive: &[f64; 9], arm: f64, frame: Option<usize>) -> Result<(), E
     Ok(())
 }
 
-fn flatten(drive: &Drive) -> [f64; 9] {
+pub(crate) fn check_bounded_input(
+    drive: &[f64; 9],
+    arm: f64,
+    frame: Option<usize>,
+) -> Result<(), Error> {
+    check_input(drive, arm, frame)?;
+    if drive
+        .iter()
+        .zip(DRIVE_LIMITS)
+        .any(|(value, limit)| value.abs() > limit)
+    {
+        return Err(Error::InvalidStep {
+            frame,
+            reason: "drive outside the experimental limits",
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn flatten(drive: &Drive) -> [f64; 9] {
     let [f, w, a] = [
         drive.specific_force,
         drive.angular_velocity,
         drive.angular_acceleration,
     ];
     [f[0], f[1], f[2], w[0], w[1], w[2], a[0], a[1], a[2]]
+}
+
+pub(crate) fn validate_run(
+    dt: f64,
+    drives: &[Drive],
+    arms: &[f64],
+    out_len: usize,
+) -> Result<(), Error> {
+    validate_run_with(dt, drives, arms, out_len, check_dt, check_input)
+}
+
+pub(crate) fn validate_run_with(
+    dt: f64,
+    drives: &[Drive],
+    arms: &[f64],
+    out_len: usize,
+    check_dt: impl FnOnce(f64, Option<usize>) -> Result<(), Error>,
+    mut check_input: impl FnMut(&[f64; 9], f64, Option<usize>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    for actual in [arms.len(), out_len] {
+        if actual != drives.len() {
+            return Err(Error::LengthMismatch {
+                expected: drives.len(),
+                actual,
+            });
+        }
+    }
+    check_dt(dt, (!drives.is_empty()).then_some(0))?;
+    for (i, (drive, &arm)) in drives.iter().zip(arms).enumerate() {
+        check_input(&flatten(drive), arm, Some(i))?;
+    }
+    Ok(())
 }
 
 /// Specific force at the resting centre of the tissue.
@@ -146,25 +200,33 @@ impl SwayModel {
         arms: &[f64],
         out: &mut [Points],
     ) -> Result<(), Error> {
-        for actual in [arms.len(), out.len()] {
-            if actual != drives.len() {
-                return Err(Error::LengthMismatch {
-                    expected: drives.len(),
-                    actual,
-                });
-            }
-        }
-        check_dt(dt, (!drives.is_empty()).then_some(0))?;
-        for (i, (drive, &arm)) in drives.iter().zip(arms).enumerate() {
-            check_input(&flatten(drive), arm, Some(i))?;
-        }
+        validate_run(dt, drives, arms, out.len())?;
         for ((drive, &arm), o) in drives.iter().zip(arms).zip(out) {
             *o = self.advance(dt, flatten(drive), arm);
         }
         Ok(())
     }
 
-    fn advance(&mut self, dt: f64, mut d: [f64; 9], arm: f64) -> Points {
+    pub(crate) fn advance(&mut self, dt: f64, d: [f64; 9], arm: f64) -> Points {
+        self.advance_with::<true, _>(dt, d, arm, &mut ())
+    }
+
+    pub(crate) fn motion_is_finite(&self) -> bool {
+        self.dynamics
+            .z()
+            .iter()
+            .chain(self.dynamics.v())
+            .chain(&self.force)
+            .all(|x| x.is_finite())
+    }
+
+    pub(crate) fn advance_with<const HISTORY: bool, B: DissipationBranch>(
+        &mut self,
+        dt: f64,
+        mut d: [f64; 9],
+        arm: f64,
+        branch: &mut B,
+    ) -> Points {
         let mut p = arm;
         if self.options.side == Side::Right {
             for k in [0, 4, 5, 7, 8] {
@@ -173,7 +235,11 @@ impl SwayModel {
             p = -p;
         }
         if let Some((d0, p0)) = self.last {
-            self.dynamics.step(dt, &d0, &d, p0, p);
+            if HISTORY {
+                self.dynamics.step(dt, &d0, &d, p0, p);
+            } else {
+                self.dynamics.step_with(dt, &d0, &d, p0, p, branch);
+            }
             if self.volume != Volume::Ml743_54 {
                 let c = &self.c.dynamics;
                 self.force = lag(
@@ -188,16 +254,18 @@ impl SwayModel {
         self.last = Some((d, p));
         let (z, v) = (self.dynamics.z(), self.dynamics.v());
         let mut out = read(&self.c.readout, z, v, &self.force, p);
-        if let Some(extra) = &mut self.extra {
-            out = extra.step(dt, &d, p, z, v, &out);
-        }
-        let history = self.history.step(dt, &d, p);
-        let (weights, cap) = (&self.c.history.weights, self.c.history.cap_mm);
-        let sums = weighted_sums::<OUTPUTS>(weights, &history);
-        for (x, &sum) in out.iter_mut().zip(&sums) {
-            // max(-cap, min(cap, sum)) as Python evaluates it.
-            let low = if sum < cap { sum } else { cap };
-            *x += 0.001 * if low > -cap { low } else { -cap };
+        if HISTORY {
+            if let Some(extra) = &mut self.extra {
+                out = extra.step(dt, &d, p, z, v, &out);
+            }
+            let history = self.history.step(dt, &d, p);
+            let (weights, cap) = (&self.c.history.weights, self.c.history.cap_mm);
+            let sums = weighted_sums::<OUTPUTS>(weights, &history);
+            for (x, &sum) in out.iter_mut().zip(&sums) {
+                // max(-cap, min(cap, sum)) as Python evaluates it.
+                let low = if sum < cap { sum } else { cap };
+                *x += 0.001 * if low > -cap { low } else { -cap };
+            }
         }
         let sign = sign(self.options.side);
         Points::from(std::array::from_fn(|i| {

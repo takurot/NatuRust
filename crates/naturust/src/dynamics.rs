@@ -8,6 +8,30 @@ use crate::GRAVITY;
 pub(crate) const DOF: usize = 5;
 const MAX_STEP: f64 = 0.002;
 
+pub(crate) trait DissipationBranch {
+    fn accumulate(
+        &mut self,
+        h: f64,
+        displacement: &[f64; DOF],
+        stiffness: &[[f64; DOF]; DOF],
+        force: &mut [f64; DOF],
+        system: &mut [[f64; DOF]; DOF],
+    );
+}
+
+impl DissipationBranch for () {
+    #[inline]
+    fn accumulate(
+        &mut self,
+        _: f64,
+        _: &[f64; DOF],
+        _: &[[f64; DOF]; DOF],
+        _: &mut [f64; DOF],
+        _: &mut [[f64; DOF]; DOF],
+    ) {
+    }
+}
+
 #[derive(Clone)]
 struct Strap {
     direction: [f64; DOF],
@@ -59,11 +83,23 @@ impl Dynamics {
         arm0: f64,
         arm1: f64,
     ) {
+        self.step_with(dt, drive0, drive1, arm0, arm1, &mut ());
+    }
+
+    pub(crate) fn step_with(
+        &mut self,
+        dt: f64,
+        drive0: &[f64; 9],
+        drive1: &[f64; 9],
+        arm0: f64,
+        arm1: f64,
+        branch: &mut impl DissipationBranch,
+    ) {
         let n = substeps(dt);
         for i in 0..n {
             let q = (i as f64 + 0.5) / n as f64;
             let drive = std::array::from_fn(|k| drive0[k] + (drive1[k] - drive0[k]) * q);
-            self.substep(dt / n as f64, &drive, arm0 + (arm1 - arm0) * q);
+            self.substep(dt / n as f64, &drive, arm0 + (arm1 - arm0) * q, branch);
         }
     }
 
@@ -75,7 +111,7 @@ impl Dynamics {
         &self.v
     }
 
-    fn substep(&mut self, h: f64, drive: &[f64; 9], arm: f64) {
+    fn substep(&mut self, h: f64, drive: &[f64; 9], arm: f64, branch: &mut impl DissipationBranch) {
         let c = self.c;
         let (z, v) = (self.z, self.v);
         let f = [drive[0], drive[1], drive[2]];
@@ -129,6 +165,7 @@ impl Dynamics {
                 g[k] -= c.stop_stiffness * (size - c.stop_radius) / size * z[k];
             }
         }
+        branch.accumulate(h, &z, &self.stiffness, &mut g, &mut m);
         self.v = solve(m, std::array::from_fn(|k| v[k] + h * g[k]));
         self.z = std::array::from_fn(|k| z[k] + h * self.v[k]);
     }

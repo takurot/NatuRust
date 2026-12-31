@@ -103,6 +103,69 @@ def test_archived_reference_agrees_with_r1(tmp_path):
             last = offsets
 
 
+
+def test_archived_crowd_landmarks_fit_the_thorax_proxy(tmp_path):
+    done, output = generate(tmp_path, "--adult", "--people", "100", "--scenario", "run-unseen", "--profile")
+    assert done.returncode == 0, done.stderr
+    profile = json.loads(done.stdout)
+    assert profile["people"] == 100
+    assert profile["unique_models"] == 36
+    assert profile["landmark_proxy_conflict_side_frames"]["run-unseen"] == {"v1": 0, "mesh": 0}
+    assert all("collision plane" not in reason
+               for reason in profile["rejected_side_frames_by_reason"]["run-unseen"]["mesh"])
+    _, data = payloads(output)
+    assert data["collision_planes"] == [[0.2, 0, 1, 0], [-0.2, 0, 1, 0]]
+    case = data["scenarios"]["run-unseen"]["variants"]["mesh"]
+    holds = sum(case["rejections"])
+    assert 0 < holds <= 1160
+    conflicts = case["pin_strain_conflicts"]
+    assert sum(conflicts) == 208
+    assert all(impossible <= held for impossible, held in zip(conflicts, case["rejections"]))
+    assert profile["pin_strain_conflict_side_frames"]["run-unseen"]["mesh"] == sum(conflicts)
+    assert profile["max_consecutive_held_frames"]["run-unseen"]["mesh"] <= 11
+
+
+def test_pin_strain_bound_uses_edge_paths():
+    from tools.mesh_constraints import pin_strain_bounds
+
+    vertices = np.array([[0, 0, 0], [.01, 0, 0], [.01, .01, 0]])
+    bounds = pin_strain_bounds(vertices, np.array([[0, 1], [1, 2]]), np.array([2]),
+                               np.array([0]), max_strain=.5)
+    assert bounds.conflicts(np.array([[[.025, 0, 0]], [[.031, 0, 0]]])).tolist() == [0, 1]
+
+
+@pytest.mark.parametrize("tier", ["FINE", "COARSE"])
+def test_wide_attachment_builds_all_comparison_configurations(tier):
+    import naturust
+    from tools import mesh_compare as compare
+
+    for volume in naturust.VOLUMES_ML:
+        for condition in naturust.CONDITIONS:
+            for side in ("L", "R"):
+                rig = compare.setup(volume, condition, side, getattr(compare, tier))
+                offsets, diagnostics = compare.constrained(rig, np.zeros((1, 19, 3)))
+                assert diagnostics[0]["rejection"] is None
+                assert not offsets.any()
+
+
+@pytest.mark.parametrize("side, sign", [("L", 1), ("R", -1)])
+def test_outside_proxy_targets_are_still_rejected(side, sign):
+    from tools import mesh_compare as compare
+
+    rig = compare.setup(400, "none", side, compare.FINE)
+    nx, _, nz, offset = rig.collision_plane
+    assert nx == pytest.approx(sign * 0.2)
+    assert nz == 1 and offset == 0
+    landmarks = np.zeros((1, 19, 3))
+    x, _, z = rig.vertices[rig.points[0]]
+    landmarks[0, 0, 2] = -nx * x - z - 0.001
+    targets = rig.vertices[rig.points] + landmarks[0]
+    assert np.count_nonzero(compare.proxy_penetration(targets, rig.collision_plane)) == 1
+    offsets, diagnostics = compare.constrained(rig, landmarks)
+    assert "collision plane penetration" in diagnostics[0]["rejection"]
+    assert np.count_nonzero(offsets) == 0
+
+
 def test_comparison_works_as_a_module(tmp_path):
     output = tmp_path / "module-comparison.html"
     done = subprocess.run(
@@ -146,3 +209,21 @@ def test_rust_cli_and_python_viewer_agree_on_the_same_drive(tmp_path):
     _, data = payloads(output)
     python_m = data["scenarios"]["run-unseen"]["variants"]["v1"]["score_landmarks_m"]
     assert cli_frames[:, 1:].reshape(-1, 19, 3) == pytest.approx(np.asarray(python_m) * 1000, abs=5.01e-7)
+
+
+def test_experimental_v2_viewer_runs_the_same_archived_drive(tmp_path):
+    done, output = generate(tmp_path, "--adult", "--experimental-v2", "--scenario", "run-unseen")
+    assert done.returncode == 0, done.stderr
+    _, data = payloads(output)
+    case = data["scenarios"]["run-unseen"]
+    physics = case["variants"]["physics"]
+    assert "experimental" in data["variants"]["physics"].lower()
+    from naturust import BiomechanicsV2
+    from validation.realism_cases import load_case
+
+    archive = load_case("400_none_run_unseen")
+    model = BiomechanicsV2(400, "none", adult=True)
+    expected = model.run(archive.dt_s, archive.drives, archive.arms)[archive.score_from:]
+    assert np.asarray(physics["score_landmarks_m"]) == pytest.approx(expected, abs=1e-12)
+    assert physics["score_landmarks_m"] != case["variants"]["v1"]["score_landmarks_m"]
+    assert physics["rejections"] == case["variants"]["v1"]["rejections"]

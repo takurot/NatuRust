@@ -14,3 +14,9 @@ it directly. It is not installed with the package.
 
 `fem/dance.zip` は、このリポジトリでただ1つのバイナリのデータです。ダンスのFEM結果（表面19点のずれ、mm）の数値だけが入っていて、
 プログラムは入っていません。`validate.py` がそのまま読みます。`pip install` では入りません。
+
+## Additional evaluation data
+
+See the [realism data contract](../docs/REALISM_DATA.md) to register and verify
+authorized numeric trajectories. The registry reports the historical FEM
+archive and independent FEM and human evidence separately.

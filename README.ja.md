@@ -70,6 +70,8 @@ python tools/mesh_viewer.py --adult -o mesh.html
 python tools/mesh_viewer.py --adult --compare -o comparison.html
 ```
 
+`--experimental-v2` を加えると、同じ胸郭ドライブと表面補間で実験版 V2 を比較できます。
+[ボディプロファイル API](docs/REALISM_PROFILE.md) では、連続体積と左右別の入力を扱えます。
 評価結果とリリース条件は [リアリティ評価仕様](docs/REALISM_SPEC.md) を参照してください。
 
 ### 入力

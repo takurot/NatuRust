@@ -31,7 +31,7 @@ pub struct SwayModel {
     inner: naturust::SwayModel,
 }
 
-fn parse_condition(condition: &Bound<'_, PyAny>) -> PyResult<Condition> {
+pub(crate) fn parse_condition(condition: &Bound<'_, PyAny>) -> PyResult<Condition> {
     // Use the same dict operation as natupy so CPython supplies the same error for an unhashable key.
     PyDict::new(condition.py()).call_method1("get", (condition,))?;
     let name = condition.cast::<PyString>().ok();
@@ -45,7 +45,7 @@ fn parse_condition(condition: &Bound<'_, PyAny>) -> PyResult<Condition> {
     }
 }
 
-fn parse_volume(volume: &Bound<'_, PyAny>) -> PyResult<Volume> {
+pub(crate) fn parse_volume(volume: &Bound<'_, PyAny>) -> PyResult<Volume> {
     let py = volume.py();
     let volumes = PyTuple::new(py, VOLUMES_ML)?;
     let fail = || -> PyResult<PyErr> {
@@ -62,7 +62,7 @@ fn parse_volume(volume: &Bound<'_, PyAny>) -> PyResult<Volume> {
     Volume::try_from(to_f64(volume)?).or_else(|_| Err(fail()?))
 }
 
-fn parse_side(side: &Bound<'_, PyAny>) -> PyResult<Side> {
+pub(crate) fn parse_side(side: &Bound<'_, PyAny>) -> PyResult<Side> {
     if side.eq("L")? {
         Ok(Side::Left)
     } else if side.eq("R")? {
@@ -76,7 +76,7 @@ fn parse_side(side: &Bound<'_, PyAny>) -> PyResult<Side> {
 }
 
 /// natupy's `low <= x <= high` check on Python objects, then `float(x)`.
-fn parse_knobs(values: [&Bound<'_, PyAny>; 2]) -> PyResult<[f64; 2]> {
+pub(crate) fn parse_knobs(values: [&Bound<'_, PyAny>; 2]) -> PyResult<[f64; 2]> {
     for (x, (name, low, high)) in values.iter().zip(KNOBS) {
         let py = x.py();
         if !(PyFloat::new(py, low).le(x)? && x.le(high)?) {
@@ -90,7 +90,7 @@ fn parse_knobs(values: [&Bound<'_, PyAny>; 2]) -> PyResult<[f64; 2]> {
 }
 
 /// `[float(x) for x in drive]`, keeping the first nine values and the count.
-fn parse_drive(drive: &Bound<'_, PyAny>) -> PyResult<([f64; 9], usize)> {
+pub(crate) fn parse_drive(drive: &Bound<'_, PyAny>) -> PyResult<([f64; 9], usize)> {
     let mut values = [0.0; 9];
     let mut count = 0;
     let mut push = |x: &Bound<'_, PyAny>| -> PyResult<()> {
@@ -117,12 +117,67 @@ fn parse_drive(drive: &Bound<'_, PyAny>) -> PyResult<([f64; 9], usize)> {
     Ok((values, count))
 }
 
-fn points_dict<'py>(py: Python<'py>, points: &Points) -> PyResult<Bound<'py, PyDict>> {
+pub(crate) fn points_dict<'py>(py: Python<'py>, points: &Points) -> PyResult<Bound<'py, PyDict>> {
     let dict = PyDict::new(py);
     for (point, xyz) in points.iter() {
         dict.set_item(point_name(py, point), PyTuple::new(py, xyz)?)?;
     }
     Ok(dict)
+}
+
+pub(crate) fn positions_dict<'py>(
+    py: Python<'py>,
+    rest: &Points,
+    displacement: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    for (point, rest) in rest.iter() {
+        let name = point_name(py, point);
+        let moved = displacement.get_item(&name)?;
+        let mut sums = Vec::with_capacity(3);
+        for (a, b) in rest.iter().zip(moved.try_iter()?) {
+            sums.push(PyFloat::new(py, *a).add(b?)?);
+        }
+        dict.set_item(name, PyTuple::new(py, sums)?)?;
+    }
+    Ok(dict)
+}
+
+pub(crate) fn drive_row(d: [f64; 9]) -> Drive {
+    Drive {
+        specific_force: [d[0], d[1], d[2]],
+        angular_velocity: [d[3], d[4], d[5]],
+        angular_acceleration: [d[6], d[7], d[8]],
+    }
+}
+
+pub(crate) fn drives_and_arms(
+    drives: &Bound<'_, PyAny>,
+    arms: Option<&Bound<'_, PyAny>>,
+) -> PyResult<(Vec<Drive>, Vec<f64>)> {
+    let drives: Vec<_> = arrays::rows::<9>(drives, "drives")?
+        .into_iter()
+        .map(drive_row)
+        .collect();
+    let arms = match arms {
+        Some(a) => arrays::vector(a, "arms", drives.len())?,
+        None => vec![0.0; drives.len()],
+    };
+    Ok((drives, arms))
+}
+
+pub(crate) fn points_array(
+    py: Python<'_>,
+    out: Vec<Points>,
+) -> PyResult<Bound<'_, PyArrayDyn<f64>>> {
+    let frames = out.len();
+    let values = out
+        .into_iter()
+        .map(|p| *p.as_array())
+        .collect::<Vec<_>>()
+        .into_flattened()
+        .into_flattened();
+    arrays::new_array(py, values, [frames, 19, 3])
 }
 
 fn point_name(py: Python<'_>, point: Point) -> Bound<'_, PyString> {
@@ -227,16 +282,11 @@ impl SwayModel {
                 repr(a)?
             )));
         }
-        let drive = Drive {
-            specific_force: [d[0], d[1], d[2]],
-            angular_velocity: [d[3], d[4], d[5]],
-            angular_acceleration: [d[6], d[7], d[8]],
-        };
         // Borrowed only now: converting the drive may run Python code that reads this model.
         let moved = slf
             .try_borrow_mut()?
             .inner
-            .step(dt_value, &drive, p)
+            .step(dt_value, &drive_row(d), p)
             .map_err(to_py_err)?;
         points_dict(py, &moved)
     }
@@ -257,18 +307,7 @@ impl SwayModel {
         // Fails now if another thread is in run(): conversion below can let that run finish.
         drop(slf.try_borrow()?);
         let dt = to_f64(dt).map_err(|e| arrays::overflow_as_value_error(py, e))?;
-        let drives: Vec<Drive> = arrays::rows::<9>(drives, "drives")?
-            .into_iter()
-            .map(|d| Drive {
-                specific_force: [d[0], d[1], d[2]],
-                angular_velocity: [d[3], d[4], d[5]],
-                angular_acceleration: [d[6], d[7], d[8]],
-            })
-            .collect();
-        let arms = match arms {
-            Some(a) => arrays::vector(a, "arms", drives.len())?,
-            None => vec![0.0; drives.len()],
-        };
+        let (drives, arms) = drives_and_arms(drives, arms)?;
         let mut out = vec![Points::default(); drives.len()];
         {
             let mut model = slf.try_borrow_mut()?;
@@ -276,14 +315,7 @@ impl SwayModel {
             py.detach(|| inner.run(dt, &drives, &arms, &mut out))
                 .map_err(to_py_err)?;
         }
-        let frames = out.len();
-        let values = out
-            .into_iter()
-            .map(|p| *p.as_array())
-            .collect::<Vec<_>>()
-            .into_flattened()
-            .into_flattened();
-        arrays::new_array(py, values, [frames, 19, 3])
+        points_array(py, out)
     }
 
     /// Add a displacement returned by step() to the standing shape.
@@ -292,17 +324,7 @@ impl SwayModel {
         py: Python<'py>,
         displacement: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let dict = PyDict::new(py);
-        for (point, rest) in self.inner.rest().iter() {
-            let name = point_name(py, point);
-            let moved = displacement.get_item(&name)?;
-            let mut sums = Vec::with_capacity(3);
-            for (a, b) in rest.iter().zip(moved.try_iter()?) {
-                sums.push(PyFloat::new(py, *a).add(b?)?);
-            }
-            dict.set_item(name, PyTuple::new(py, sums)?)?;
-        }
-        Ok(dict)
+        positions_dict(py, self.inner.rest(), displacement)
     }
 
     #[getter]

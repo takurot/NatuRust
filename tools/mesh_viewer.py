@@ -209,19 +209,24 @@ def parse_args(argv):
     parser.add_argument("--people", type=count,
                         help=f"1 to {MAX_PEOPLE} (default {DEFAULT_PEOPLE}, or 1 with --compare)")
     parser.add_argument("--compare", action="store_true", help="export the experimental synchronized comparison")
+    parser.add_argument("--experimental-v2", action="store_true", help="include experimental V2 physics in --compare")
     parser.add_argument("--scenario", action="append", help="include a scenario in the comparison (repeatable)")
     parser.add_argument("--profile", action="store_true", help="print comparison export timings as JSON")
     parser.add_argument("-o", "--output", type=Path, default=Path("mesh.html"))
     args = parser.parse_args(argv)
     if not args.adult:
         parser.error("--adult is required: the model is only for adult bodies")
-    assets = (TEMPLATE_PATH, RENDERER_PATH, Path(__file__).with_name("mesh_compare.html"),
-              Path(__file__).with_name("mesh_compare.js"))
+    source = Path(__file__)
+    assets = (TEMPLATE_PATH, RENDERER_PATH, source, source.with_name("mesh_compare.html"),
+              source.with_name("mesh_compare.js"), source.with_name("mesh_compare.py"),
+              source.with_name("mesh_constraints.py"))
     for asset in assets:
         if args.output.exists() and asset.exists() and args.output.samefile(asset):
             parser.error(f"--output must not replace viewer source {asset.name}")
     if not args.compare and (args.scenario or args.profile):
         parser.error("--scenario and --profile require --compare")
+    if not args.compare and args.experimental_v2:
+        parser.error("--experimental-v2 requires --compare")
     if args.people is None:
         args.people = 1 if args.compare else DEFAULT_PEOPLE
     return args
@@ -246,17 +251,20 @@ def compare(args):
     if not hasattr(naturust, "VertexMapAdvanced") or not hasattr(naturust, "drive_from_timed_poses"):
         print("mesh_viewer.py: --compare requires the current NatuRust Python bindings", file=sys.stderr)
         return 2
+    if args.experimental_v2 and not hasattr(naturust, "BiomechanicsV2"):
+        print("mesh_viewer.py: --experimental-v2 requires the current NatuRust Python bindings", file=sys.stderr)
+        return 2
     if __package__:
-        from .mesh_compare import SCENARIOS, page as comparison_page
+        from .mesh_compare import DEFAULT_SCENARIOS, SCENARIOS, page as comparison_page
     else:
-        from mesh_compare import SCENARIOS, page as comparison_page
+        from mesh_compare import DEFAULT_SCENARIOS, SCENARIOS, page as comparison_page
 
-    scenarios = tuple(dict.fromkeys(args.scenario or SCENARIOS))
+    scenarios = tuple(dict.fromkeys(args.scenario or DEFAULT_SCENARIOS))
     if any(name not in SCENARIOS for name in scenarios):
         print(f"mesh_viewer.py: --scenario must be one of {', '.join(SCENARIOS)}", file=sys.stderr)
         return 2
     try:
-        text, profile = comparison_page(args.people, scenarios)
+        text, profile = comparison_page(args.people, scenarios, experimental_v2=args.experimental_v2)
         args.output.write_bytes(text.encode("utf-8"))
     except (ValueError, OSError) as error:
         print(f"mesh_viewer.py: {error}", file=sys.stderr)

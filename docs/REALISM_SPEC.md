@@ -160,26 +160,89 @@ python tools/mesh_viewer.py --adult --compare --people 100 -o crowd-comparison.h
 The scenario selector includes synthetic multiaxis, walk, run, stop, and
 turn poses, plus archived running and dance inputs. A always uses the V1
 Gaussian map. B can isolate timestamped input, constrained geometry, or
-both. A and B use V1 physics throughout. For synthetic poses, A samples
+both. These options use V1 physics. For synthetic poses, A samples
 the pose uniformly at 60 Hz. The timestamped path processes the same pose
 trajectory sampled near 240 Hz with deterministic jitter and a 10 Hz
 offline cutoff. Archived inputs already contain chest drives. Their
 comparison offers Gaussian and constrained geometry.
 
-Both panels use the same technical grid with an added attachment strip.
-The constrained mode pins that strip. Each side has a planar proxy 15 mm
-behind the minimum rest Z coordinate. The grid is open, so volume is
-unavailable. A rejected frame holds the last accepted mesh or the rest
-mesh at startup. The readout identifies the held side and reports the
-attempted frame diagnostics for the left side. White markers and N3
-plots track the current model landmarks independently of the mesh. The displayed shape uses 0.01 mm
-quantization. The charts and archived metrics use the original landmark
-values.
+Pass `--experimental-v2` to add an explicit V2 choice in B. This compares
+the V2 no-history prototype against V1 on the same drive, arms and Gaussian
+mesh. The viewer keeps input processing, surface mapping, and physics as
+separate comparison choices. The archived score uses the original 19-point
+evaluation window for both models.
+
+```sh
+python tools/mesh_viewer.py --adult --compare --people 100 --experimental-v2 -o comparison-v2.html
+```
+
+Both panels use the same open technical grid with an added 35 mm attachment
+strip. The constrained mode pins the outer row. The collision proxies pass through
+the chest-coordinate origin. The left plane keeps `Z + 0.20 X ≥ 0`.
+The right plane keeps `Z - 0.20 X ≥ 0`. The slope came from the fitted running drive
+across 36 volume and support configurations and both sides. The required
+slope for 1 mm of axial clearance was approximately 0.1632 over those
+landmark trajectories, including warm-up. The viewer rounds it up to the next
+0.05 step and uses the same plane for every scenario and grid resolution.
+The planes represent technical display geometry. The open grid has no
+volume measurement.
+
+A rejected frame holds the last accepted mesh or the rest mesh at startup.
+The readout identifies held sides and any requested landmarks beyond the
+proxy. White markers and N3 plots track the current model landmarks
+independently of the mesh. The displayed shape uses 0.01 mm quantization.
+The charts and archived metrics use the original landmark values.
+
+In the 100-person export, the held-out running sequence has 5,800 displayed
+side-frames. Moving from the rest-mesh-based plane to the mirrored chest
+planes reduced requested-landmark conflicts from 1,153 to zero and
+plane-related holds from 1,161 to zero. The corrected plane still led to
+2,852 holds, compared with 2,855 with the prior plane. The remaining holds
+were excessive edge strain (1,718), inversion or degeneracy (1,122),
+and self-intersection (12) with the former 20 mm strip. These counts assign
+each hold to its first failed check.
+
+At 35 mm, the same sequence holds 1,028 of 5,800 side-frames (17.7%).
+The separate fitted running wave holds 1,466 of 6,400 (22.9%), down from
+2,656 (41.5%). Export it with `--scenario run-fitted`. The longest hold in
+the held-out run is 11 displayed frames. The fitted waveform informs the
+attachment choice. The archived unseen waveform was also inspected while
+comparing widths and remains a V1 holdout.
+
+The viewer reports impossible pin separation before interpreting mesh
+rejections. If the distance between two prescribed vertices exceeds 1.5
+times the shortest rest path between them, some edge must expand beyond
+the 50% limit. This is a necessary condition for acceptance. The original
+vertices, normal, collision and self-intersection checks still decide
+whether to display the mesh. At 35 mm, 208 held-out running side-frames
+violate the pin bound, down from 2,049 at 20 mm.
+
+The offline edge-projection trial runs 32 sweeps on rejected frames whose
+pins pass the distance bound. It keeps fixed vertices and landmarks pinned
+and checks strain, face orientation, contact, and internal crossings before
+counting a recovered frame. It recovered 268 of 820 such held-out running
+frames and 117 of 498 fitted running frames. The viewer uses the widened
+strip and its existing held-frame policy. Compare the prototype separately.
+
+```sh
+python validation/realism_mesh_repair.py --output edge-projection.json
+```
 
 Archived FEM overlay applies to the 400 mL unsupported left specimen.
 Only cases labeled `ok` produce a reference overlay and RMSE. The viewer
 uses the evaluation function and full scoring window above. A surface
 change leaves the 19-point trajectory used for that score intact.
+
+The release mesh benchmark with 10,000 vertices and 19,602 triangles completed
+with zero rejected frames on Apple M2. Median preprocessing time across
+10 samples was 1.33 ms for the Gaussian map and 26.69 ms for the constrained
+map. Over 50 frame samples, median mapping took 74.00 µs and 8.92 ms,
+respectively. This uses an open planar grid and measures the map separately
+from playback.
+
+```sh
+cargo run --locked --release -p naturust-bench --example mesh_advanced
+```
 
 ### Release gates
 
@@ -188,8 +251,9 @@ change leaves the 19-point trajectory used for that score intact.
 | V1 release path | Continue to use the frozen archive, golden results, and existing performance gates. |
 | Timestamped input | Experimental. See [motion processing and the rate targets](REALISM_MOTION.md). |
 | Constrained mesh | Experimental. See [mesh constraints and results](REALISM_MESH.md). |
-| V2 physics | Pending issue #58. Enable a physics-model comparison after V2 and its evaluation are available. |
-| Human accuracy | Pending independent adult measurements with appropriate authorization and a frozen split under issue #56. |
+| Profiles and independent left/right playback | Experimental. See [continuous volume profiles and evaluation](REALISM_PROFILE.md). |
+| V2 physics | Experimental. See [ROM ablation and engineering gates](REALISM_V2.md). |
+| Human accuracy | Pending independent adult measurements with appropriate authorization and a frozen split. See [data eligibility and availability](REALISM_DATA.md). |
 
 ### Viewer performance
 
@@ -200,9 +264,11 @@ comparison crowd. Every displayed person still draws in both panels.
 
 Use `--profile` on a comparison export for Rust model run time, mesh
 construction and per-frame mapping time, map storage, and total output.
-Generation time includes input processing and packing. Run the separate
-offline benchmark to record export wall time and browser draw for 1 and
-100 people.
+The profile counts displayed side-frames with landmark/proxy conflicts,
+pin-strain conflicts and mesh holds by reason. It also reports each sequence's
+longest hold. Generation time includes input processing and packing.
+Run the separate offline benchmark to record export wall time and browser
+draw for 1 and 100 people.
 
 ```sh
 python tools/benchmark_mesh_compare.py --repeats 5

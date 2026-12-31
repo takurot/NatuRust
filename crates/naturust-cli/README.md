@@ -9,6 +9,8 @@ cargo build --release -p naturust-cli
 target/release/naturust validation/run_unseen.csv --volume 400 --condition bra --adult -o out.csv
 ```
 
+- Use `--model experimental-v2` to export the V2 prototype without learned history.
+  See the [V2 evaluation](https://github.com/takurot/NatuRust/blob/main/docs/REALISM_V2.md).
 - `--adult` is required: the model is for adult bodies only.
 - Errors print `naturust: <reason>` and exit with code 2.
 - Experimental. The model was compared with FEM, not with measurements on people.
