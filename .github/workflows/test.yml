@@ -1,10 +1,14 @@
 name: test
 on: [push, pull_request]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-24.04  # newer images do not offer Python 3.9
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -15,5 +19,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install . pytest
-      - run: pytest
+      - run: python -m pytest --ignore=tests/test_realism_eval.py
       - run: python validation/validate.py --check
+      - run: pip install numpy
+      - run: python -m pytest tests/test_realism_eval.py
+      - run: python validation/realism_eval.py --check

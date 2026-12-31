@@ -66,6 +66,15 @@ To watch the motion, write a self-contained page and open it in a browser (`--pe
 python tools/mesh_viewer.py --adult -o mesh.html
 ```
 
+The experimental comparison uses the same time and camera for both panes. Select a synthetic walk, run, stop,
+or turn, or compare the archived run and dance with their FEM landmarks. Use `--people 100` for the crowd tier.
+
+```bash
+python tools/mesh_viewer.py --adult --compare -o comparison.html
+```
+
+See the [realism evaluation specification](docs/REALISM_SPEC.md) for the measured results and release gates.
+
 ### Input
 
 | Value | Meaning |

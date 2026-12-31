@@ -1,0 +1,148 @@
+"""Drive the experimental comparison through the viewer's command line."""
+
+import base64
+import csv
+import gzip
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+TOOL = ROOT / "tools" / "mesh_viewer.py"
+sys.path.insert(0, str(ROOT))
+
+
+def generate(tmp_path, *args):
+    output = tmp_path / "comparison.html"
+    done = subprocess.run(
+        [sys.executable, str(TOOL), "--compare", *args, "-o", str(output)],
+        cwd=ROOT, capture_output=True, text=True, timeout=120,
+    )
+    return done, output
+
+
+def payloads(output):
+    html = output.read_text(encoding="utf-8")
+    data = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)[1])
+    return html, data
+
+
+def test_comparison_keeps_adult_guard(tmp_path):
+    done, output = generate(tmp_path)
+    assert done.returncode == 2
+    assert "--adult is required" in done.stderr
+    assert not output.exists()
+
+
+def test_synthetic_comparison_preserves_landmarks_and_uses_common_times(tmp_path):
+    done, output = generate(tmp_path, "--adult", "--scenario", "synthetic")
+    assert done.returncode == 0, done.stderr
+    html, data = payloads(output)
+    assert not re.search(r"https?:|<iframe|<link|\bsrc=", html, flags=re.I)
+    assert len(data["people"]) == 1
+    case = data["scenarios"]["synthetic"]
+    assert case["provenance"] == "Synthetic pose"
+    assert case["reference"] is None
+    assert set(case["variants"]) == {"v1", "input", "mesh", "combined"}
+    assert case["time_s"][0] == 0
+    assert np.all(np.diff(case["time_s"]) > 0)
+    assert case["variants"]["mesh"]["landmarks_m"] == case["variants"]["v1"]["landmarks_m"]
+    assert case["variants"]["combined"]["landmarks_m"] == case["variants"]["input"]["landmarks_m"]
+    assert case["variants"]["input"]["landmarks_m"] != case["variants"]["v1"]["landmarks_m"]
+    scale = data["scale_m"]
+    for variant in case["variants"].values():
+        raw = gzip.decompress(base64.b64decode(variant["displacement"]))
+        mesh = np.frombuffer(raw, dtype="<i2").reshape(len(data["models"]), len(case["time_s"]), 2, -1, 3)
+        assert abs(mesh[0, 0]).max() == 0
+        good = [i for i, diagnostic in enumerate(variant["diagnostics"]) if not diagnostic["rejection"]]
+        assert good
+        assert np.max(np.abs(mesh[0, good, 0][:, data["points"]] * scale -
+                             np.asarray(variant["landmarks_m"])[good])) <= scale / 2 + 1e-10
+
+
+def test_archived_reference_agrees_with_r1(tmp_path):
+    done, output = generate(tmp_path, "--adult", "--scenario", "run-unseen")
+    assert done.returncode == 0, done.stderr
+    _, data = payloads(output)
+    case = data["scenarios"]["run-unseen"]
+    reference = case["reference"]
+    assert reference["case_id"] == "400_none_run_unseen"
+    assert reference["quality"] == "ok"
+    assert "input" not in case["variants"]
+    from validation.realism_metrics import compare_trajectories
+
+    metrics = compare_trajectories(
+        case["score_time_s"], case["variants"]["v1"]["score_landmarks_m"], reference["landmarks_m"],
+        driver_mps2=case["score_driver_mps2"], period_s=reference["period_s"],
+    )
+    actual = case["variants"]["v1"]["metrics"]["rmse_m"]
+    assert actual == pytest.approx(metrics["rmse_m"], abs=1e-12)
+    report = json.loads((ROOT / "validation" / "realism_baseline.json").read_text(encoding="utf-8"))
+    archived = next(row for row in report["fem"]["cases"] if row["id"] == reference["case_id"])
+    assert actual == pytest.approx(archived["metrics"]["rmse_m"], abs=1e-10)
+    mesh = case["variants"]["mesh"]
+    stored = np.frombuffer(gzip.decompress(base64.b64decode(mesh["displacement"])), dtype="<i2")
+    left = stored.reshape(len(case["time_s"]), 2, -1, 3)[:, 0]
+    last = np.zeros_like(left[0])
+    assert any(frame["rejection"] for frame in mesh["diagnostics"])
+    live = np.frombuffer(gzip.decompress(base64.b64decode(case["landmark_displacement"]["v1"])), dtype="<i2")
+    live_left = live.reshape(len(case["time_s"]), 2, 19, 3)[:, 0]
+    assert live_left * data["scale_m"] == pytest.approx(
+        np.asarray(mesh["landmarks_m"]), abs=data["scale_m"] / 2 + 1e-10)
+    assert any(right and not left for left, right in mesh["first_rejections"])
+    for offsets, diagnostic in zip(left, mesh["diagnostics"]):
+        if diagnostic["rejection"]:
+            assert np.array_equal(offsets, last)
+        else:
+            last = offsets
+
+
+def test_comparison_works_as_a_module(tmp_path):
+    output = tmp_path / "module-comparison.html"
+    done = subprocess.run(
+        [sys.executable, "-m", "tools.mesh_viewer", "--compare", "--adult",
+         "--scenario", "synthetic", "-o", str(output)],
+        cwd=ROOT, capture_output=True, text=True, timeout=30,
+    )
+    assert done.returncode == 0, done.stderr
+    _, data = payloads(output)
+    assert list(data["scenarios"]) == ["synthetic"]
+
+
+def test_comparison_template_is_protected(tmp_path):
+    template = TOOL.with_name("mesh_compare.html")
+    before = template.read_bytes()
+    done = subprocess.run(
+        [sys.executable, str(TOOL), "--adult", "--compare", "-o", str(template)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=10,
+    )
+    assert done.returncode == 2
+    assert template.read_bytes() == before
+
+
+@pytest.mark.skipif(not os.environ.get("NATURUST_TEST_CLI"), reason="set NATURUST_TEST_CLI to the built Rust CLI")
+def test_rust_cli_and_python_viewer_agree_on_the_same_drive(tmp_path):
+    from validation.realism_cases import load_case
+
+    case = load_case("400_none_run_unseen")
+    drive_csv = tmp_path / "drive.csv"
+    output_csv = tmp_path / "rust.csv"
+    np.savetxt(drive_csv, np.column_stack((case.timestamps_s, case.drives, case.arms)),
+               header="t,fx,fy,fz,wx,wy,wz,ax,ay,az,p", comments="", delimiter=",")
+    subprocess.run([os.environ["NATURUST_TEST_CLI"], str(drive_csv), "--adult", "--volume", "400",
+                    "-o", str(output_csv)], cwd=ROOT, check=True, timeout=30)
+    with output_csv.open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.reader(stream))
+    cli_frames = np.asarray(rows[1:], dtype=float)[case.score_from:]
+    assert cli_frames[:, 0] == pytest.approx(case.timestamps_s[case.score_from:], abs=5e-9)
+    done, output = generate(tmp_path, "--adult", "--scenario", "run-unseen")
+    assert done.returncode == 0, done.stderr
+    _, data = payloads(output)
+    python_m = data["scenarios"]["run-unseen"]["variants"]["v1"]["score_landmarks_m"]
+    assert cli_frames[:, 1:].reshape(-1, 19, 3) == pytest.approx(np.asarray(python_m) * 1000, abs=5.01e-7)

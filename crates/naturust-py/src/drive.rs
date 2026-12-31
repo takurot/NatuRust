@@ -27,11 +27,11 @@ fn exactly<const N: usize, T: Copy + Default>(
     }
 }
 
-fn position(p: &Bound<'_, PyAny>) -> PyResult<[f64; 3]> {
+pub(super) fn position(p: &Bound<'_, PyAny>) -> PyResult<[f64; 3]> {
     exactly(p, "each position must have 3 values", |x| x.extract())
 }
 
-fn rotation(r: &Bound<'_, PyAny>) -> PyResult<[[f64; 3]; 3]> {
+pub(super) fn rotation(r: &Bound<'_, PyAny>) -> PyResult<[[f64; 3]; 3]> {
     const WHAT: &str = "each rotation must be 3 x 3";
     exactly(r, WHAT, |row| exactly(row, WHAT, |x| x.extract()))
 }
