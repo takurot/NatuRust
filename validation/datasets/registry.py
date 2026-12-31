@@ -273,7 +273,13 @@ def register(path, metadata_path):
     digests = _trajectory_digests(path.parent, metadata["file"])
     candidate = {**metadata, "sha256": digests.checksum}
     with _write_lock(path):
-        entries, known = _load_registry(path) if path.exists() else ([], set())
+        # stat distinguishes a missing manifest from a symlink loop.
+        try:
+            path.stat()
+        except FileNotFoundError:
+            entries, known = [], set()
+        else:
+            entries, known = _load_registry(path)
         if candidate in entries:
             return candidate
         updated = sorted([*entries, candidate], key=lambda entry: entry["id"])

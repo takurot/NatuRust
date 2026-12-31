@@ -187,16 +187,22 @@ def test_register_check_and_report_resolve_the_same_manifest_directory(tmp_path)
     assert json.loads(done.stdout)["independent"]["fem"]["eligible_by_split"]["train"] == ["case-a"]
 
 
-def test_check_rejects_manifest_symlink_loop(tmp_path):
+@pytest.mark.parametrize("command", ["check", "register"])
+def test_registry_rejects_manifest_symlink_loop(tmp_path, command):
+    _, metadata_path = make_case(tmp_path)
     manifest = tmp_path / "registry.json"
     try:
         manifest.symlink_to(manifest)
     except (NotImplementedError, OSError):
         pytest.skip("symbolic links unavailable")
 
-    done = run(tmp_path, "check")
+    args = [str(metadata_path)] if command == "register" else []
+    done = run(tmp_path, command, *args)
     assert done.returncode == 2
     assert done.stderr.startswith("dataset registry:")
+    assert "registry.json" in done.stderr
+    assert manifest.readlink() == manifest
+    assert not (tmp_path / "registry.json.lock").exists()
 
 
 def test_register_rejects_trajectory_symlink_loop(tmp_path):
