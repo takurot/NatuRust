@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use naturust::{Condition, Error, Options, Point, Side, SwayModel, Volume};
+use naturust::{
+    BiomechanicsV2, Condition, Drive, Error, Options, Point, Points, Side, SwayModel, Volume,
+};
 
 #[derive(Parser)]
 #[command(name = "naturust", version, about)]
@@ -33,6 +35,9 @@ struct Args {
     /// 1 (standard) down to 0.25: smaller = longer sway
     #[arg(long, default_value_t = 1.0, allow_negative_numbers = true)]
     damping: f64,
+    /// Choose V1 or experimental V2 without learned history.
+    #[arg(long, value_enum, default_value_t = ModelArg::V1)]
+    model: ModelArg,
     /// Required: confirms that the body is an adult
     #[arg(long)]
     adult: bool,
@@ -44,6 +49,12 @@ enum ConditionArg {
     Bra,
     Sports,
     Bikini,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ModelArg {
+    V1,
+    ExperimentalV2,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -77,16 +88,39 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &Args) -> Result<(), Failure> {
-    let mut model = build_model(args).map_err(|e| match e {
+    let (volume, condition, options) = model_options(args).map_err(model_error)?;
+    match args.model {
+        ModelArg::V1 => {
+            let mut model =
+                SwayModel::new(volume, condition, args.adult, options).map_err(model_error)?;
+            run_steps(args, |dt, drive, arm| model.step(dt, drive, arm))
+        }
+        ModelArg::ExperimentalV2 => {
+            let mut model =
+                BiomechanicsV2::new(volume, condition, args.adult, options).map_err(model_error)?;
+            run_steps(args, |dt, drive, arm| model.step(dt, drive, arm))
+        }
+    }
+}
+
+fn model_error(error: Error) -> Failure {
+    match error {
         Error::NotAdult => "this model is for adult bodies only; pass --adult to confirm".into(),
-        e => e.to_string(),
-    })?;
+        error => error.to_string(),
+    }
+    .into()
+}
+
+fn run_steps(
+    args: &Args,
+    step: impl FnMut(f64, &Drive, f64) -> Result<Points, Error>,
+) -> Result<(), Failure> {
     let rows = input::read(&args.input)?;
-    let text = render(&mut model, &rows)?;
+    let text = render(&rows, step)?;
     write_output(&args.output, text.as_bytes())
 }
 
-fn build_model(args: &Args) -> Result<SwayModel, Error> {
+fn model_options(args: &Args) -> Result<(Volume, Condition, Options), Error> {
     let condition = match args.condition {
         ConditionArg::None => Condition::None,
         ConditionArg::Bra => Condition::Bra,
@@ -102,15 +136,13 @@ fn build_model(args: &Args) -> Result<SwayModel, Error> {
         softness: args.softness,
         damping: args.damping,
     };
-    SwayModel::new(
-        Volume::try_from(args.volume)?,
-        condition,
-        args.adult,
-        options,
-    )
+    Ok((Volume::try_from(args.volume)?, condition, options))
 }
 
-fn render(model: &mut SwayModel, rows: &[input::Row]) -> Result<String, String> {
+fn render(
+    rows: &[input::Row],
+    mut step: impl FnMut(f64, &Drive, f64) -> Result<Points, Error>,
+) -> Result<String, String> {
     let mut text = String::from("t");
     for point in Point::ALL {
         for axis in ["x", "y", "z"] {
@@ -124,9 +156,7 @@ fn render(model: &mut SwayModel, rows: &[input::Row]) -> Result<String, String> 
         } else {
             row.t - rows[i - 1].t
         };
-        let moved = model
-            .step(dt, &row.drive, row.arm)
-            .map_err(|e| format!("row {}: {e}", i + 1))?;
+        let moved = step(dt, &row.drive, row.arm).map_err(|e| format!("row {}: {e}", i + 1))?;
         if moved
             .iter()
             .flat_map(|(_, xyz)| xyz)

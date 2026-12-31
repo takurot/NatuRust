@@ -134,6 +134,20 @@ def test_pin_strain_bound_uses_edge_paths():
     assert bounds.conflicts(np.array([[[.025, 0, 0]], [[.031, 0, 0]]])).tolist() == [0, 1]
 
 
+@pytest.mark.parametrize("tier", ["FINE", "COARSE"])
+def test_wide_attachment_builds_all_comparison_configurations(tier):
+    import naturust
+    from tools import mesh_compare as compare
+
+    for volume in naturust.VOLUMES_ML:
+        for condition in naturust.CONDITIONS:
+            for side in ("L", "R"):
+                rig = compare.setup(volume, condition, side, getattr(compare, tier))
+                offsets, diagnostics = compare.constrained(rig, np.zeros((1, 19, 3)))
+                assert diagnostics[0]["rejection"] is None
+                assert not offsets.any()
+
+
 @pytest.mark.parametrize("side, sign", [("L", 1), ("R", -1)])
 def test_outside_proxy_targets_are_still_rejected(side, sign):
     from tools import mesh_compare as compare
@@ -195,3 +209,21 @@ def test_rust_cli_and_python_viewer_agree_on_the_same_drive(tmp_path):
     _, data = payloads(output)
     python_m = data["scenarios"]["run-unseen"]["variants"]["v1"]["score_landmarks_m"]
     assert cli_frames[:, 1:].reshape(-1, 19, 3) == pytest.approx(np.asarray(python_m) * 1000, abs=5.01e-7)
+
+
+def test_experimental_v2_viewer_runs_the_same_archived_drive(tmp_path):
+    done, output = generate(tmp_path, "--adult", "--experimental-v2", "--scenario", "run-unseen")
+    assert done.returncode == 0, done.stderr
+    _, data = payloads(output)
+    case = data["scenarios"]["run-unseen"]
+    physics = case["variants"]["physics"]
+    assert "experimental" in data["variants"]["physics"].lower()
+    from naturust import BiomechanicsV2
+    from validation.realism_cases import load_case
+
+    archive = load_case("400_none_run_unseen")
+    model = BiomechanicsV2(400, "none", adult=True)
+    expected = model.run(archive.dt_s, archive.drives, archive.arms)[archive.score_from:]
+    assert np.asarray(physics["score_landmarks_m"]) == pytest.approx(expected, abs=1e-12)
+    assert physics["score_landmarks_m"] != case["variants"]["v1"]["score_landmarks_m"]
+    assert physics["rejections"] == case["variants"]["v1"]["rejections"]

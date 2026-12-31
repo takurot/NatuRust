@@ -62,3 +62,23 @@ def test_non_finite_result_exits_2_and_writes_nothing(tmp_path, capsys):
 def test_runs_as_a_module():
     done = subprocess.run([sys.executable, "-m", "naturust", "--help"], capture_output=True, text=True)
     assert done.returncode == 0 and done.stdout.startswith("usage: naturust ")
+
+
+def test_experimental_v2_cli_matches_explicit_python_model(tmp_path):
+    import csv
+
+    from naturust import POINTS, BiomechanicsV2
+
+    drive = VALIDATION / "run_unseen.csv"
+    out = tmp_path / "v2.csv"
+    ours.main([str(drive), "--volume", "400", "--adult", "--model", "experimental-v2", "-o", str(out)])
+    with drive.open() as stream:
+        rows = [[float(row[key]) for key in ours.COLUMNS] for row in csv.DictReader(stream)]
+    with out.open() as stream:
+        got = list(csv.reader(stream))[1:]
+    assert len(got) == len(rows)
+    model = BiomechanicsV2(400, "none", adult=True)
+    for index, (time_s, *values, arm) in enumerate(rows):
+        dt = time_s - rows[index - 1][0] if index else rows[1][0] - time_s
+        points = model.step(dt, values, arm)
+        assert got[index][1:] == [f"{value * 1000:.6f}" for point in POINTS for value in points[point]]

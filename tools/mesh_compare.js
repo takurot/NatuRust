@@ -247,11 +247,13 @@ function readout(variant, frame, people) {
     if (Number.isFinite(residual_ratio)) result.push("N3 residual " + (residual_ratio * 100).toFixed(1) + "%");
   }
   if (variant.metrics) result.push("FEM RMSE " + (1000 * variant.metrics.rmse_m).toFixed(3) + " mm");
-  if (variant.rejections[frame] && people > 1) result.push(variant.rejections[frame] + " rejected sides in exported crowd");
-  if (variant.landmark_proxy_conflicts[frame] && people > 1)
-    result.push(variant.landmark_proxy_conflicts[frame] + " sides with landmarks beyond proxy in exported crowd");
-  if (variant.pin_strain_conflicts[frame] && people > 1)
-    result.push(variant.pin_strain_conflicts[frame] + " sides with incompatible pins in exported crowd");
+  if (people > 1) {
+    for (const [counts, detail] of [[variant.rejections, "rejected"], [variant.landmark_proxy_conflicts, "with landmarks beyond proxy"],
+                                    [variant.pin_strain_conflicts, "with incompatible pins"]]) {
+      const count = counts[frame];
+      if (count) result.push(`${count} ${count === 1 ? "side" : "sides"} ${detail} in exported crowd`);
+    }
+  }
   return result.join(" · ") || "Diagnostics unavailable";
 }
 
@@ -442,6 +444,7 @@ async function select(reset) {
     byId("trace-title").textContent = scenario.stop_s === null ? "N3 displacement by axis" : "Stop response · N3";
     byId("detail").textContent = `${data.models[0].label}, left side · Trace colors X coral, Y green, Z blue. ` +
       "A solid, B dashed, FEM dotted. The rendered grid is an open technical surface. " +
+      (choice === "physics" ? "V2 uses the same chest drive and Gaussian mesh as A. " : "") +
       (scenario.reference ? "FEM RMSE uses all scored frames and the archived chest drive." :
        scenario.reference_quality ? "FEM overlay unavailable for this quality flag: " + scenario.reference_quality + "." :
        "The timestamped path uses the same synthetic pose motion. No measured human tracks are included.");

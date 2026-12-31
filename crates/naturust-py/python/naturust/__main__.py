@@ -19,11 +19,18 @@ def main(argv=None):
     ap.add_argument("--side", choices=("L", "R"), default="L")
     ap.add_argument("--softness", type=float, default=1.0, help="1 (standard) to 2: larger = stronger sway")
     ap.add_argument("--damping", type=float, default=1.0, help="1 (standard) down to 0.25: smaller = longer sway")
+    ap.add_argument("--model", choices=("v1", "experimental-v2"), default="v1",
+                    help="choose V1 or the experimental V2 model without learned history")
     ap.add_argument("--adult", action="store_true", help="required: confirms that the body is an adult")
     a = ap.parse_args(argv)
     try:
-        model = SwayModel(a.volume, a.condition, adult=a.adult, side=a.side,
-                          softness=a.softness, damping=a.damping)
+        model_type = SwayModel
+        if a.model == "experimental-v2":
+            from . import BiomechanicsV2
+
+            model_type = BiomechanicsV2
+        model = model_type(a.volume, a.condition, adult=a.adult, side=a.side,
+                           softness=a.softness, damping=a.damping)
         with (nullcontext(sys.stdin) if a.input == "-" else open(a.input, encoding="utf-8-sig", newline="")) as f:
             rows = list(csv.DictReader(f))
         if len(rows) < 2 or not set(COLUMNS) <= set(rows[0]):

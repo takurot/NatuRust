@@ -73,6 +73,8 @@ or turn, or compare the archived run and dance with their FEM landmarks. Use `--
 python tools/mesh_viewer.py --adult --compare -o comparison.html
 ```
 
+Add `--experimental-v2` to compare the experimental V2 dynamics on the same drive and surface.
+The [body profile API](docs/REALISM_PROFILE.md) offers continuous volume and independent sides.
 See the [realism evaluation specification](docs/REALISM_SPEC.md) for the measured results and release gates.
 
 ### Input

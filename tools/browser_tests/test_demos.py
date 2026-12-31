@@ -49,6 +49,20 @@ def after_browser_frames(page):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
+def test_experimental_v2_plays_the_same_archived_time_offline(page, tmp_path):
+    page.goto(generate(tmp_path, "mesh_viewer", "--compare", "--experimental-v2", "--scenario", "run-unseen"))
+    expect(page.locator("#status")).to_contain_text("1 person")
+    page.get_by_label("Comparison B", exact=True).select_option("physics")
+    expect(page.locator("#pane-b")).to_have_attribute("data-variant", "physics")
+    expect(page.locator("#detail")).to_contain_text("same chest drive and Gaussian mesh as A")
+    page.get_by_role("button", name="Next frame").click()
+    expect(page.locator("#pane-a")).to_have_attribute("data-frame", "1")
+    expect(page.locator("#pane-b")).to_have_attribute("data-frame", "1")
+    assert page.locator("#view-a").get_attribute("data-time-s") == page.locator("#view-b").get_attribute("data-time-s")
+    for canvas in page.locator(".pane canvas").all():
+        assert canvas.evaluate("c => c.getContext('webgl').getError()") == 0
+
+
 def test_crowd_can_play_stop_and_play_again(page, tmp_path):
     page.goto(generate(tmp_path, "crowd_demo", "--people", "8", "--frames", str(CROWD_FRAMES)))
     for side in ("python", "rust"):

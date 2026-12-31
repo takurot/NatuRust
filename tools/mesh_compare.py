@@ -47,6 +47,12 @@ VARIANTS = {
     "mesh": "V1 · constrained mesh",
     "combined": "V1 · timestamped input + constrained mesh",
 }
+PHYSICS_LABEL = "Experimental V2 · no learned history"
+TRACK_VARIANTS = {
+    "v1": ("v1", "mesh"),
+    "input": ("input", "combined"),
+    "physics": ("physics",),
+}
 SCALE_M = 0.00001
 ATTACHMENT_M = 0.035
 MAX_EDGE_STRAIN = 0.5
@@ -169,15 +175,16 @@ def proxy_penetration(positions, plane):
     return positions @ normal < threshold
 
 
-def simulate(rig, data, source):
+def simulate(rig, data, source, model=None):
     data_drives = data.drives[source]
     times = data.timestamps_s
     if not (np.isfinite(times).all() and np.all(np.diff(times) > 0) and
             np.isfinite(data_drives).all() and np.isfinite(data.arms).all()):
         raise ValueError("drive and timestamps must be finite, with strictly increasing timestamps")
-    rig.model.reset()
+    model = rig.model if model is None else model
+    model.reset()
     dt = data.reference.dt_s if data.reference else DT
-    landmarks = rig.model.run(dt, data_drives, data.arms)
+    landmarks = model.run(dt, data_drives, data.arms)
     if not np.isfinite(landmarks).all():
         raise ValueError("non-finite simulated landmark")
     return landmarks
@@ -250,7 +257,7 @@ def reference_data(data, shown):
     }
 
 
-def evaluate_case(name, rigs, instances, profile):
+def evaluate_case(name, rigs, instances, profile, physics_models=None):
     data = motion(name)
     times = data.timestamps_s
     shown = shown_frames(times, data.score_from)
@@ -261,8 +268,11 @@ def evaluate_case(name, rigs, instances, profile):
     rejection_reasons = {}
     hold_runs = {}
     peak = 0.0
-    for source in data.drives:
-        variants = ("v1", "mesh") if source == "v1" else ("input", "combined")
+    sources = tuple(data.drives)
+    if physics_models is not None:
+        sources += ("physics",)
+    for source in sources:
+        variants = TRACK_VARIANTS[source]
         track = []
         for variant in variants:
             results[variant] = {
@@ -280,7 +290,10 @@ def evaluate_case(name, rigs, instances, profile):
             markers = []
             for s, rig in enumerate(pair):
                 start = perf_counter()
-                landmarks = simulate(rig, data, source)
+                if source == "physics":
+                    landmarks = simulate(rig, data, "v1", physics_models[i][s])
+                else:
+                    landmarks = simulate(rig, data, source)
                 profile["model_s"][source] += perf_counter() - start
                 sampled = landmarks[shown]
                 markers.append(quantize(sampled))
@@ -291,7 +304,8 @@ def evaluate_case(name, rigs, instances, profile):
                 if data.stop_s is not None and i == s == 0:
                     stats = compare_trajectories(times, landmarks, landmarks, stop_s=data.stop_s)
                     stop = stats["points"]["N3"]["candidate"]["stop"]
-                for variant, mapping in zip(variants, (gauss, constrained)):
+                for variant in variants:
+                    mapping = constrained if variant in ("mesh", "combined") else gauss
                     result = results[variant]
                     start = perf_counter()
                     offsets, diagnostics = mapping(rig, sampled)
@@ -346,28 +360,36 @@ def evaluate_case(name, rigs, instances, profile):
     }, peak
 
 
-def page(people, scenarios):
+def page(people, scenarios, experimental_v2=False):
     start = perf_counter()
     cases = list(dict.fromkeys([(400.0, "none"), *(person(i)[:2] for i in range(people - 1))]))
     steps = FINE if people <= 16 else COARSE
     rigs = [[setup(volume, condition, side, steps) for side in SIDES] for volume, condition in cases]
+    labels = VARIANTS
+    sources = ("v1", "input")
+    physics_models = None
+    if experimental_v2:
+        labels = {**VARIANTS, "physics": PHYSICS_LABEL}
+        sources += ("physics",)
+        physics_models = [[naturust.BiomechanicsV2(volume, condition, adult=True, side=side) for side in SIDES]
+                          for volume, condition in cases]
     profile = {
         "setup_s": perf_counter() - start,
         "map_storage_bytes": sum(rig.mesh.storage_bytes for pair in rigs for rig in pair),
-        "model_s": dict.fromkeys(("v1", "input"), 0.0),
-        "mesh_s": dict.fromkeys(VARIANTS, 0.0),
+        "model_s": dict.fromkeys(sources, 0.0),
+        "mesh_s": dict.fromkeys(labels, 0.0),
         "rejected_side_frames_by_reason": {},
         "max_consecutive_held_frames": {},
     }
     shown = [i % len(cases) for i in range(people)]
     instances = np.bincount(shown)
-    profiles = {name: evaluate_case(name, rigs, instances, profile) for name in scenarios}
+    profiles = {name: evaluate_case(name, rigs, instances, profile, physics_models) for name in scenarios}
     data = {
         "people": shown, "shape": [steps[0] + 2, 4 * steps[1] + 1], "scale_m": SCALE_M,
         "legend_mm": nice_ceiling_mm(max(peak for _, peak in profiles.values())),
         "points": rigs[0][0].points.tolist(),
         "collision_planes": [rig.collision_plane for rig in rigs[0]],
-        "landmarks": list(naturust.POINTS), "variants": VARIANTS,
+        "landmarks": list(naturust.POINTS), "variants": labels,
         "models": [{"label": f"{volume:g} mL, {condition}",
                     "rest": [encode(rig.vertices, "<f4") for rig in pair]}
                    for (volume, condition), pair in zip(cases, rigs)],
