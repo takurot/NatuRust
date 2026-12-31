@@ -10,8 +10,10 @@ DISPLACEMENT_FLOOR_M = 0.0001
 DRIVER_FLOOR_MPS2 = 1e-6
 PHASE_HARMONICS = 4
 PHASE_MIN_EXPLAINED = 0.5
+PHASE_EXPLAINED_TOLERANCE = 1e-12
 SETTLING_FRACTION = 0.05
 STOP_TAIL_S = 0.25
+TIME_TOLERANCE_S = 1e-12
 
 
 def _samples(data, shape, name):
@@ -39,16 +41,18 @@ def _phase_bases(t, period, driver):
     bases = [None] * 3
     if driver is None or period is None:
         return bases
-    best = np.full(3, PHASE_MIN_EXPLAINED)
+    best = np.full(3, -np.inf)
     nyquist = 0.5 / np.diff(t).max()
-    for harmonic in range(PHASE_HARMONICS, 0, -1):
+    for harmonic in range(1, PHASE_HARMONICS + 1):
         frequency = harmonic / period
         if frequency >= nyquist:
             continue
         angle = 2 * np.pi * (t - t[0]) * frequency
         design = np.column_stack((np.ones_like(angle), np.sin(angle), np.cos(angle)))
         phase, explained = _harmonic_phase(design, driver, DRIVER_FLOOR_MPS2)
-        for axis in np.flatnonzero(explained >= best):
+        eligible = explained >= PHASE_MIN_EXPLAINED - PHASE_EXPLAINED_TOLERANCE
+        improved = explained > best + PHASE_EXPLAINED_TOLERANCE
+        for axis in np.flatnonzero(eligible & improved):
             bases[axis] = (frequency, design, phase[axis])
             best[axis] = explained[axis]
     return bases
@@ -64,7 +68,8 @@ def _phase_lags(displacement, bases):
         lag = (drive_phase - point_phase + np.pi) % (2 * np.pi) - np.pi
         # Keep one representation for half-cycle lag despite floating-point roundoff.
         lag[np.isclose(lag, np.pi, rtol=0, atol=1e-12)] = -np.pi
-        phases[:, axis] = np.where(explained >= PHASE_MIN_EXPLAINED, lag, np.nan)
+        eligible = explained >= PHASE_MIN_EXPLAINED - PHASE_EXPLAINED_TOLERANCE
+        phases[:, axis] = np.where(eligible, lag, np.nan)
     return phases
 
 
@@ -72,7 +77,9 @@ def _stop_metrics(t, displacement, stop):
     if stop is None:
         return [None] * len(POINTS)
     after = t >= stop
-    times = t[after]
+    times = t[after] - stop
+    tail_start = times[-1] - STOP_TAIL_S
+    in_tail = times >= tail_start - TIME_TOLERANCE_S
     norm = np.linalg.norm(displacement[after], axis=-1)
     out = []
     for magnitudes in norm.T:
@@ -80,13 +87,12 @@ def _stop_metrics(t, displacement, stop):
         threshold = max(DISPLACEMENT_FLOOR_M, SETTLING_FRACTION * peak)
         outside = np.flatnonzero(magnitudes > threshold)
         index = outside[-1] + 1 if len(outside) else 0
-        settled = index < len(times) and times[-1] - times[index] >= STOP_TAIL_S
-        tail = magnitudes[times >= times[-1] - STOP_TAIL_S]
+        settled = index < len(times) and times[index] <= tail_start + TIME_TOLERANCE_S
         out.append({
-            "settling_s": float(times[index] - stop) if settled else None,
+            "settling_s": float(times[index]) if settled else None,
             "peak_m": peak,
-            "residual_ratio": float(_rms(tail) / peak)
-            if peak >= DISPLACEMENT_FLOOR_M and times[-1] - stop >= STOP_TAIL_S else None,
+            "residual_ratio": float(_rms(magnitudes[in_tail]) / peak)
+            if peak >= DISPLACEMENT_FLOOR_M and tail_start >= -TIME_TOLERANCE_S else None,
         })
     return out
 
@@ -103,7 +109,7 @@ def _trajectory_stats(t, values, velocity, acceleration, phase_bases, stop):
     ranges = np.ptp(values, axis=0)
     maxima = values.max(axis=0)
     first_max = np.argmax(values >= maxima - 1e-12, axis=0)
-    peaks = np.where(ranges >= DISPLACEMENT_FLOOR_M, t[first_max], np.nan)
+    peaks = np.where(ranges >= DISPLACEMENT_FLOOR_M, t[first_max] - t[0], np.nan)
     phases = _phase_lags(values, phase_bases)
     speed = np.max(np.abs(velocity), axis=0)
     accel = np.max(np.abs(acceleration), axis=0)
@@ -133,7 +139,8 @@ def compare_trajectories(timestamps_s, candidate_m, reference_m, *, driver_mps2=
     if period_s is not None:
         if not math.isfinite(period_s) or period_s <= 0:
             raise ValueError("period_s must be positive and finite")
-        if t[-1] - t[0] + np.median(np.diff(t)) < period_s - 1e-12:
+        period_s = float(period_s)
+        if t[-1] - t[0] + np.median(np.diff(t)) < period_s - TIME_TOLERANCE_S:
             period_s = None
     if stop_s is not None and not t[0] <= stop_s <= t[-1]:
         raise ValueError("stop_s must be within the sampled interval")

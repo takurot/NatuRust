@@ -13,11 +13,17 @@ TARGETS = ("step", "run", "vertex_map_apply")
 
 
 def summarise_samples(sample):
-    iters, times = sample["iters"], sample["times"]
-    if not iters or len(iters) != len(times):
+    if not isinstance(sample, dict):
+        raise ValueError("Criterion sample must be a JSON object")
+    iters, times = sample.get("iters"), sample.get("times")
+    if not isinstance(iters, list) or not isinstance(times, list) or not iters or len(iters) != len(times):
         raise ValueError("Criterion samples need matching iteration counts and times")
-    if any(x <= 0 or not math.isfinite(x) for x in [*iters, *times]):
-        raise ValueError("Criterion iteration counts and times must be positive and finite")
+    try:
+        valid_values = all(type(x) in (int, float) and x > 0 and math.isfinite(x) for x in [*iters, *times])
+    except OverflowError:
+        valid_values = False
+    if not valid_values:
+        raise ValueError("Criterion iteration counts and times must be positive and finite numbers")
     samples = sorted(t / n for t, n in zip(times, iters))
     return {
         "samples": len(samples),

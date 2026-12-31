@@ -40,10 +40,11 @@ exactly.
 
 The 52 comparisons use the 16 running references and 36 dance references in
 [validation](../validation/README.md). The input and FEM member SHA-256 hashes
-are part of each case record. The evaluator checks archived column order,
-frame count, finite values, and the expected input time grid. The FEM files
-supply displacements in millimetres and have no timestamps. Their samples
-inherit the archived input grid and scoring window.
+are part of each case record. CSV hashes use LF line endings across checkouts.
+The evaluator checks archived column order, frame count, finite values, and the
+expected input time grid. The FEM files contain displacements in millimetres
+without timestamps. Their samples inherit the archived input grid and scoring
+window.
 
 The split follows the archive labels. `fitted` contributed to the model fit,
 `development` was used during model development, and `unseen` was originally

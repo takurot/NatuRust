@@ -194,3 +194,95 @@ def test_incomplete_cycle_leaves_phase_and_relative_range_unavailable():
     point = compare_trajectories(t, 2 * reference, reference, driver_mps2=driver, period_s=1)["points"]["N3"]
     assert point["candidate"]["phase_lag_rad"] == [None] * 3
     assert point["relative_peak_to_peak_error"] == [None] * 3
+
+
+def test_peak_time_is_relative_to_the_start_of_the_scored_window():
+    t = np.arange(5) / 4
+    values = trajectory([0, 0, 0.01, 0, 0], 1)
+    result = compare_trajectories(t + 5, values, values)
+    assert result["points"]["N3"]["candidate"]["peak_time_s"] == [None, 0.5, None]
+
+
+def test_stop_window_includes_samples_at_the_quarter_second_boundary():
+    t = np.arange(8) / 20
+    values = trajectory([0.01, 0.01, 0.0004, 0, 0, 0, 0, 0], 1)
+    stop = compare_trajectories(t, values, values, stop_s=0)["points"]["N3"]["candidate"]["stop"]
+    assert stop["settling_s"] == pytest.approx(0.1)
+    assert stop["residual_ratio"] == pytest.approx(0.04 / np.sqrt(6))
+
+    values = trajectory([0.01, 0, 0, 0, 0, 0], 1)
+    stop = compare_trajectories(t[2:], values, values, stop_s=t[2])["points"]["N3"]["candidate"]["stop"]
+    assert stop["residual_ratio"] == pytest.approx(1 / np.sqrt(6))
+
+
+def test_equal_power_prefers_lower_harmonic_and_returns_json_numbers():
+    t = np.arange(120) / 120
+    wave = np.sin(2 * np.pi * t) + np.sin(4 * np.pi * t)
+    driver = np.column_stack((0 * t, wave, 0 * t))
+    values = trajectory(0.01 * wave, 1)
+    result = compare_trajectories(t, values, values, period_s=np.float32(1), driver_mps2=driver)
+    assert result["phase_driver_hz"] == [None, 1.0, None]
+    assert result["points"]["N3"]["candidate"]["phase_lag_rad"] == [None, pytest.approx(0), None]
+    json.dumps(result, allow_nan=False)
+
+
+def test_numpy_period_returns_json_safe_driver_frequency():
+    t = np.arange(120) / 120
+    wave = np.sin(2 * np.pi * t)
+    driver = np.column_stack((0 * t, wave, 0 * t))
+    values = trajectory(0.01 * wave, 1)
+    result = compare_trajectories(t, values, values, period_s=np.float32(1), driver_mps2=driver)
+    assert result["phase_driver_hz"] == [None, 1.0, None]
+    json.dumps(result, allow_nan=False)
+
+
+def test_archive_provenance_does_not_depend_on_checkout_line_endings(tmp_path, monkeypatch):
+    from validation import realism_cases
+
+    case_id = "400_none_run_unseen"
+    original = load_case(case_id)
+    (tmp_path / "fem").mkdir()
+    for path in ("run_unseen.csv", f"fem/{case_id}.csv"):
+        data = (realism_cases.HERE / path).read_text().replace("\n", "\r\n")
+        (tmp_path / path).write_bytes(data.encode())
+    monkeypatch.setattr(realism_cases, "HERE", tmp_path)
+    assert load_case(case_id).provenance == original.provenance
+
+
+def test_duplicate_dance_role_is_rejected(tmp_path, monkeypatch):
+    from validation import realism_cases
+
+    source = realism_cases.HERE
+    roles = (source / "dance_roles.csv").read_text()
+    (tmp_path / "dance_roles.csv").write_text(roles + "400,none,unseen\n")
+    (tmp_path / "dance.csv").write_bytes((source / "dance.csv").read_bytes())
+    (tmp_path / "fem").mkdir()
+    (tmp_path / "fem/dance.zip").write_bytes((source / "fem/dance.zip").read_bytes())
+    monkeypatch.setattr(realism_cases, "HERE", tmp_path)
+    with pytest.raises(ValueError):
+        load_case("400_none_dance")
+
+
+@pytest.mark.parametrize("archive_contents", [b"not a ZIP", b"PK\x05\x06" + b"\0" * 18])
+def test_bad_dance_archive_is_a_validation_error(tmp_path, monkeypatch, archive_contents):
+    from validation import realism_cases
+
+    source = realism_cases.HERE
+    for path in ("dance_roles.csv", "dance.csv"):
+        (tmp_path / path).write_bytes((source / path).read_bytes())
+    (tmp_path / "fem").mkdir()
+    (tmp_path / "fem/dance.zip").write_bytes(archive_contents)
+    monkeypatch.setattr(realism_cases, "HERE", tmp_path)
+    with pytest.raises(ValueError, match=r"dance\.zip.*400_none_dance"):
+        load_case("400_none_dance")
+
+
+@pytest.mark.parametrize("sample", [
+    {"iters": [True], "times": [2]},
+    {"iters": [1], "times": [None]},
+    {"iters": ["1"], "times": [2]},
+    {"iters": None, "times": [2]},
+])
+def test_bench_collector_rejects_non_numeric_or_missing_samples(sample):
+    with pytest.raises(ValueError):
+        summarise_samples(sample)

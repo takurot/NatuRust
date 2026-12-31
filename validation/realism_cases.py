@@ -54,7 +54,7 @@ def _digest(data):
 
 
 def _read_csv(path, header, rows):
-    data = path.read_bytes()
+    data = path.read_bytes().replace(b"\r\n", b"\n")
     records = list(csv.reader(io.StringIO(data.decode("utf-8"), newline="")))
     if (not records or records[0] != header or len(records) != rows + 1
             or any(len(row) != len(header) for row in records[1:])):
@@ -68,7 +68,8 @@ def _read_csv(path, header, rows):
     return values, _digest(data)
 
 
-def _timed_drive(motion, frames, dt):
+def load_archived_drive(motion, frames, dt):
+    """Load a drive with its expected row count, sampling interval and CSV digest."""
     path = HERE / f"{motion}.csv"
     inputs, digest = _read_csv(path, DRIVE_HEADER, frames)
     expected = np.arange(frames) * dt
@@ -83,7 +84,7 @@ def _running_case(case_id, volume, condition, motion, split):
     period = PERIOD[motion]
     frames = {"run_fitted": 123, "run_unseen": 111}[motion]
     dt = period / frames
-    inputs, drive_hash = _timed_drive(motion, frames, dt)
+    inputs, drive_hash = load_archived_drive(motion, frames, dt)
     fem, fem_hash = _read_csv(HERE / "fem" / f"{case_id}.csv", POINT_HEADER, frames)
     steps = np.arange(LAPS * frames)
     u = np.minimum(1, 2 * steps / frames)
@@ -103,9 +104,13 @@ def _running_case(case_id, volume, condition, motion, split):
 
 
 def _dance_roles():
+    roles = {}
     with (HERE / "dance_roles.csv").open(encoding="utf-8", newline="") as stream:
-        roles = {f"{row['volume_ml']}_{row['condition']}_dance": row["role"]
-                 for row in csv.DictReader(stream)}
+        for row in csv.DictReader(stream):
+            case_id = f"{row['volume_ml']}_{row['condition']}_dance"
+            if case_id in roles:
+                raise ValueError(f"dance_roles.csv: duplicate case {case_id}")
+            roles[case_id] = row["role"]
     if len(roles) != 36 or set(roles.values()) - {"fitted", "development", "unseen"}:
         raise ValueError("dance_roles.csv: invalid case manifest")
     return roles
@@ -116,10 +121,14 @@ def _dance_case(case_id, volume, condition):
     if split is None:
         raise ValueError(f"Unknown archived case {case_id}")
     dt = 0.74 / 123
-    drive, drive_hash = _timed_drive("dance", 350, dt)
+    drive, drive_hash = load_archived_drive("dance", 350, dt)
     start = np.searchsorted(drive[:, 0], 0.12)
-    with zipfile.ZipFile(HERE / "fem" / "dance.zip") as archive:
-        data = archive.read(f"{volume:g}_{condition}.f32")
+    path = HERE / "fem" / "dance.zip"
+    try:
+        with zipfile.ZipFile(path) as archive:
+            data = archive.read(f"{volume:g}_{condition}.f32")
+    except (zipfile.BadZipFile, KeyError) as exc:
+        raise ValueError(f"{path}: could not read {case_id}: {exc}") from exc
     fem = np.frombuffer(data, dtype="<f4")
     frames = len(drive) - start
     if fem.size != frames * len(POINTS) * 3 or not np.isfinite(fem).all():

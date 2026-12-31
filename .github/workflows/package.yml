@@ -76,6 +76,9 @@ jobs:
             "$py" tools/with_naturust.py -m pytest -p no:cacheprovider tests/test_model.py
             "$py" tools/with_naturust.py validation/validate.py --check
           done
+      - name: Compare the Rust wheel with the frozen realism baseline
+        if: matrix.os == 'ubuntu-24.04'
+        run: .venv/wheel-313/bin/python tools/with_naturust.py validation/realism_eval.py --check
       - uses: actions/upload-artifact@v4
         with:
           name: wheel-${{ matrix.os }}
