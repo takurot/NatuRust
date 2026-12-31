@@ -284,6 +284,35 @@ fn isolate_geometry(mut points: Vec<[f64; 3]>, mut faces: Vec<[usize; 3]>) -> Gr
 }
 
 #[test]
+fn accepts_a_nearly_planar_fan_meeting_only_at_its_shared_vertex() {
+    let (rest, faces, landmarks) = isolate_geometry(
+        vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 1.0],
+            [0.0, 1.0, 1.0],
+            [-0.25, 1.0, 0.75],
+            [-1.0, 1.0, 1e-14],
+        ],
+        vec![[0, 1, 2], [0, 2, 3], [0, 3, 4]],
+    );
+    let mesh = VertexMapAdvanced::new(
+        &rest,
+        &faces,
+        &vec![false; rest.len()],
+        landmarks,
+        AdvancedMeshOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        mesh.apply(&Points::from([[0.0; 3]; 19]))
+            .unwrap()
+            .diagnostics
+            .self_intersections,
+        Some(0)
+    );
+}
+
+#[test]
 fn rejects_an_edge_crossing_beyond_a_shared_vertex() {
     let (rest, faces, mut landmarks) = isolate_geometry(
         vec![

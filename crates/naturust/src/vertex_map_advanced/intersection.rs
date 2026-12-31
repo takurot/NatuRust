@@ -286,7 +286,7 @@ fn beyond_vertex(a: Wedge, b: Wedge) -> bool {
     // means the intersection extends beyond that vertex.
     match (a.cut(b), b.cut(a)) {
         (PlaneCut::Empty, _) | (_, PlaneCut::Empty) => false,
-        (PlaneCut::Ray(from_b), PlaneCut::Ray(from_a)) => dot(&from_a, &from_b) > 0.0,
+        (PlaneCut::Ray(from_b), PlaneCut::Ray(from_a)) => a.contains(from_b) || b.contains(from_a),
         (PlaneCut::Ray(ray), PlaneCut::Coplanar) => a.contains(ray),
         (PlaneCut::Coplanar, PlaneCut::Ray(ray)) => b.contains(ray),
         (PlaneCut::Coplanar, PlaneCut::Coplanar) => {
