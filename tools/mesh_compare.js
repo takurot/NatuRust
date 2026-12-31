@@ -227,6 +227,10 @@ function readout(variant, frame, people) {
   const result = [];
   const held = ["L", "R"].filter((_, side) => variant.first_rejections[frame][side]);
   if (held.length) result.push(held.join("/") + " mesh held · live landmarks shown");
+  for (const [i, side] of ["L", "R"].entries()) {
+    const count = variant.first_landmark_proxy_conflicts[frame][i];
+    if (count) result.push(`${side} ${count} ${count === 1 ? "landmark" : "landmarks"} beyond chest proxy`);
+  }
   const percent = (key, label) => {
     if (Number.isFinite(diagnostic[key])) result.push(label + " " + (100 * diagnostic[key]).toFixed(1) + "%");
   };
@@ -242,6 +246,8 @@ function readout(variant, frame, people) {
   }
   if (variant.metrics) result.push("FEM RMSE " + (1000 * variant.metrics.rmse_m).toFixed(3) + " mm");
   if (variant.rejections[frame] && people > 1) result.push(variant.rejections[frame] + " rejected sides in exported crowd");
+  if (variant.landmark_proxy_conflicts[frame] && people > 1)
+    result.push(variant.landmark_proxy_conflicts[frame] + " sides with landmarks beyond proxy in exported crowd");
   return result.join(" · ") || "Diagnostics unavailable";
 }
 

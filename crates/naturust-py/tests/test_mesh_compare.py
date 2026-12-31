@@ -103,6 +103,40 @@ def test_archived_reference_agrees_with_r1(tmp_path):
             last = offsets
 
 
+
+def test_archived_crowd_landmarks_fit_the_thorax_proxy(tmp_path):
+    done, output = generate(tmp_path, "--adult", "--people", "100", "--scenario", "run-unseen", "--profile")
+    assert done.returncode == 0, done.stderr
+    profile = json.loads(done.stdout)
+    assert profile["people"] == 100
+    assert profile["unique_models"] == 36
+    assert profile["landmark_proxy_conflict_side_frames"]["run-unseen"] == {"v1": 0, "mesh": 0}
+    assert all("collision plane" not in reason
+               for reason in profile["rejected_side_frames_by_reason"]["run-unseen"]["mesh"])
+    _, data = payloads(output)
+    assert data["collision_planes"] == [[0.2, 0, 1, 0], [-0.2, 0, 1, 0]]
+    case = data["scenarios"]["run-unseen"]["variants"]["mesh"]
+    assert sum(case["rejections"]) > 0
+
+
+@pytest.mark.parametrize("side, sign", [("L", 1), ("R", -1)])
+def test_outside_proxy_targets_are_still_rejected(side, sign):
+    from tools import mesh_compare as compare
+
+    rig = compare.setup(400, "none", side, compare.FINE)
+    nx, _, nz, offset = rig.collision_plane
+    assert nx == pytest.approx(sign * 0.2)
+    assert nz == 1 and offset == 0
+    landmarks = np.zeros((1, 19, 3))
+    x, _, z = rig.vertices[rig.points[0]]
+    landmarks[0, 0, 2] = -nx * x - z - 0.001
+    targets = rig.vertices[rig.points] + landmarks[0]
+    assert np.count_nonzero(compare.proxy_penetration(targets, rig.collision_plane)) == 1
+    offsets, diagnostics = compare.constrained(rig, landmarks)
+    assert "collision plane penetration" in diagnostics[0]["rejection"]
+    assert np.count_nonzero(offsets) == 0
+
+
 def test_comparison_works_as_a_module(tmp_path):
     output = tmp_path / "module-comparison.html"
     done = subprocess.run(

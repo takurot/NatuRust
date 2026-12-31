@@ -166,15 +166,31 @@ trajectory sampled near 240 Hz with deterministic jitter and a 10 Hz
 offline cutoff. Archived inputs already contain chest drives. Their
 comparison offers Gaussian and constrained geometry.
 
-Both panels use the same technical grid with an added attachment strip.
-The constrained mode pins that strip. Each side has a planar proxy 15 mm
-behind the minimum rest Z coordinate. The grid is open, so volume is
-unavailable. A rejected frame holds the last accepted mesh or the rest
-mesh at startup. The readout identifies the held side and reports the
-attempted frame diagnostics for the left side. White markers and N3
-plots track the current model landmarks independently of the mesh. The displayed shape uses 0.01 mm
-quantization. The charts and archived metrics use the original landmark
-values.
+Both panels use the same open technical grid with an added attachment strip.
+The constrained mode pins that strip. The collision proxies pass through
+the chest-coordinate origin. The left plane keeps `Z + 0.20 X ≥ 0`.
+The right plane keeps `Z - 0.20 X ≥ 0`. The slope came from the fitted running drive
+across 36 volume and support configurations and both sides. The required
+slope for 1 mm of axial clearance was approximately 0.1632 over those
+landmark trajectories, including warm-up. The viewer rounds it up to the next
+0.05 step and uses the same plane for every scenario and grid resolution.
+The planes represent technical display geometry. The open grid has no
+volume measurement.
+
+A rejected frame holds the last accepted mesh or the rest mesh at startup.
+The readout identifies held sides and any requested landmarks beyond the
+proxy. White markers and N3 plots track the current model landmarks
+independently of the mesh. The displayed shape uses 0.01 mm quantization.
+The charts and archived metrics use the original landmark values.
+
+In the 100-person export, the held-out running sequence has 5,800 displayed
+side-frames. Moving from the rest-mesh-based plane to the mirrored chest
+planes reduced requested-landmark conflicts from 1,153 to zero and
+plane-related holds from 1,161 to zero. The corrected plane still led to
+2,852 holds, compared with 2,855 with the prior plane. The remaining holds
+were excessive edge strain (1,718), inversion or degeneracy (1,122),
+and self-intersection (12). These counts assign each hold to its first
+failed check.
 
 Archived FEM overlay applies to the 400 mL unsupported left specimen.
 Only cases labeled `ok` produce a reference overlay and RMSE. The viewer
@@ -200,9 +216,10 @@ comparison crowd. Every displayed person still draws in both panels.
 
 Use `--profile` on a comparison export for Rust model run time, mesh
 construction and per-frame mapping time, map storage, and total output.
-Generation time includes input processing and packing. Run the separate
-offline benchmark to record export wall time and browser draw for 1 and
-100 people.
+The profile also counts displayed side-frames with landmark/proxy conflicts
+and mesh holds by reason. Generation time includes input processing and packing.
+Run the separate offline benchmark to record export wall time and browser
+draw for 1 and 100 people.
 
 ```sh
 python tools/benchmark_mesh_compare.py --repeats 5

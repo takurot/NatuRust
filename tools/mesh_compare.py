@@ -6,6 +6,7 @@ import base64
 import gzip
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 from time import perf_counter
 from typing import NamedTuple, Optional
@@ -44,6 +45,8 @@ VARIANTS = {
 }
 SCALE_M = 0.00001
 ATTACHMENT_M = 0.02
+CHEST_PROXY_SLOPE = 0.20
+PLANE_TOLERANCE_M = 1e-9
 SIDES = ("L", "R")
 
 
@@ -113,7 +116,7 @@ class Rig(NamedTuple):
     edge_lengths: np.ndarray
     triangles: np.ndarray
     face_normals: np.ndarray
-    plane_z: float
+    collision_plane: tuple[float, float, float, float]
 
 
 def setup(volume, condition, side, steps):
@@ -134,20 +137,27 @@ def setup(volume, condition, side, steps):
     edges = np.unique(np.sort(np.concatenate((triangles[:, :2], triangles[:, 1:], triangles[:, ::2])), axis=1), axis=0)
     lengths = np.linalg.norm(vertices[edges[:, 1]] - vertices[edges[:, 0]], axis=1)
     faces = normals(vertices, triangles)
-    plane_z = float(vertices[:, 2].min()) - .015
+    lateral_slope = CHEST_PROXY_SLOPE if side == "L" else -CHEST_PROXY_SLOPE
+    collision_plane = (lateral_slope, 0.0, 1.0, 0.0)
     legacy = naturust.VertexMap(vertices, model.rest["N3"], model.rest, spread=SPREAD, reach=REACH)
     weights = np.zeros((19, 19))
     for row, vertex in enumerate(points):
         for landmark, weight in legacy.weights(int(vertex)).items():
             weights[row, naturust.POINTS.index(landmark)] = weight
     fixed = np.arange(len(vertices)) < cols
-    mesh = naturust.VertexMapAdvanced(vertices, triangles, fixed, points, collision_plane=(0, 0, 1, plane_z))
-    return Rig(model, vertices, points, legacy, weights, mesh, edges, lengths, triangles, faces, plane_z)
+    mesh = naturust.VertexMapAdvanced(vertices, triangles, fixed, points, collision_plane=collision_plane)
+    return Rig(model, vertices, points, legacy, weights, mesh, edges, lengths, triangles, faces, collision_plane)
 
 
 def normals(vertices, triangles):
     a, b, c = np.moveaxis(vertices[..., triangles, :], -2, 0)
     return np.cross(b - a, c - a)
+
+
+def proxy_penetration(positions, plane):
+    normal = np.asarray(plane[:3])
+    threshold = plane[3] - PLANE_TOLERANCE_M * np.linalg.norm(normal)
+    return positions @ normal < threshold
 
 
 def simulate(rig, data, source):
@@ -172,7 +182,7 @@ def gauss(rig, landmarks):
     current = np.linalg.norm(moving[:, rig.edges[:, 1]] - moving[:, rig.edges[:, 0]], axis=2)
     strain = np.max(np.abs(current / rig.edge_lengths - 1), axis=1)
     inverted = np.sum(np.einsum("nqc,qc->nq", normals(moving, rig.triangles), rig.face_normals) <= 0, axis=1)
-    penetrating = np.sum(moving[..., 2] < rig.plane_z, axis=1)
+    penetrating = np.sum(proxy_penetration(moving, rig.collision_plane), axis=1)
     return offsets, [{"max_edge_strain": float(value), "inverted_triangles": int(inversion),
                       "penetrating_vertices": int(penetration), "rejection": None}
                      for value, inversion, penetration in zip(strain, inverted, penetrating)]
@@ -231,6 +241,7 @@ def evaluate_case(name, rigs, instances, profile):
     score_times = data.reference.scored_timestamps_s if data.reference else times
     driver = data.drives["v1"][data.score_from:, :3]
     results, live = {}, {}
+    rejection_reasons = {}
     peak = 0.0
     for source in data.drives:
         variants = ("v1", "mesh") if source == "v1" else ("input", "combined")
@@ -239,7 +250,10 @@ def evaluate_case(name, rigs, instances, profile):
             results[variant] = {
                 "mesh": [], "source": source, "rejections": np.zeros(len(shown), dtype=int),
                 "first_rejections": np.zeros((len(shown), len(SIDES)), dtype=bool),
+                "landmark_proxy_conflicts": np.zeros(len(shown), dtype=int),
+                "first_landmark_proxy_conflicts": np.zeros((len(shown), len(SIDES)), dtype=int),
             }
+            rejection_reasons[variant] = Counter()
         for i, pair in enumerate(rigs):
             groups = {variant: [] for variant in variants}
             markers = []
@@ -247,7 +261,10 @@ def evaluate_case(name, rigs, instances, profile):
                 start = perf_counter()
                 landmarks = simulate(rig, data, source)
                 profile["model_s"][source] += perf_counter() - start
-                markers.append(quantize(landmarks[shown]))
+                sampled = landmarks[shown]
+                markers.append(quantize(sampled))
+                targets = rig.vertices[rig.points] + sampled
+                proxy_conflicts = np.sum(proxy_penetration(targets, rig.collision_plane), axis=1)
                 stop = None
                 if data.stop_s is not None and i == s == 0:
                     stats = compare_trajectories(times, landmarks, landmarks, stop_s=data.stop_s)
@@ -255,18 +272,24 @@ def evaluate_case(name, rigs, instances, profile):
                 for variant, mapping in zip(variants, (gauss, constrained)):
                     result = results[variant]
                     start = perf_counter()
-                    offsets, diagnostics = mapping(rig, landmarks[shown])
+                    offsets, diagnostics = mapping(rig, sampled)
                     profile["mesh_s"][variant] += perf_counter() - start
                     peak = max(peak, float(np.linalg.norm(offsets, axis=2).max()))
                     groups[variant].append(quantize(offsets))
-                    rejected = np.array([bool(d["rejection"]) for d in diagnostics])
-                    result["rejections"] += instances[i] * rejected
+                    reasons = [d["rejection"] for d in diagnostics]
+                    rejected = np.array([bool(reason) for reason in reasons])
+                    weight = int(instances[i])
+                    result["rejections"] += weight * rejected
+                    result["landmark_proxy_conflicts"] += weight * (proxy_conflicts > 0)
+                    for reason in filter(None, reasons):
+                        rejection_reasons[variant][reason] += weight
                     if i == 0:
                         result["first_rejections"][:, s] = rejected
+                        result["first_landmark_proxy_conflicts"][:, s] = proxy_conflicts
                     if i == s == 0:
                         result["diagnostics"] = diagnostics
                         result["stop"] = stop
-                        result["landmarks_m"] = landmarks[shown].tolist()
+                        result["landmarks_m"] = sampled.tolist()
                         if reference:
                             result["score_landmarks_m"] = landmarks[data.score_from:].tolist()
                             result["metrics"] = compare_trajectories(
@@ -281,6 +304,9 @@ def evaluate_case(name, rigs, instances, profile):
         result["displacement"] = pack_int16(result.pop("mesh"))
         result["rejections"] = result["rejections"].tolist()
         result["first_rejections"] = result["first_rejections"].tolist()
+        result["landmark_proxy_conflicts"] = result["landmark_proxy_conflicts"].tolist()
+        result["first_landmark_proxy_conflicts"] = result["first_landmark_proxy_conflicts"].tolist()
+    profile["rejected_side_frames_by_reason"][name] = rejection_reasons
     return {
         "label": SCENARIOS[name], "provenance": "Archived FEM and chest drive" if data.reference else "Synthetic pose",
         "time_s": times[shown].tolist(), "score_time_s": score_times.tolist(),
@@ -300,6 +326,7 @@ def page(people, scenarios):
         "map_storage_bytes": sum(rig.mesh.storage_bytes for pair in rigs for rig in pair),
         "model_s": dict.fromkeys(("v1", "input"), 0.0),
         "mesh_s": dict.fromkeys(VARIANTS, 0.0),
+        "rejected_side_frames_by_reason": {},
     }
     shown = [i % len(cases) for i in range(people)]
     instances = np.bincount(shown)
@@ -308,6 +335,7 @@ def page(people, scenarios):
         "people": shown, "shape": [steps[0] + 2, 4 * steps[1] + 1], "scale_m": SCALE_M,
         "legend_mm": nice_ceiling_mm(max(peak for _, peak in profiles.values())),
         "points": rigs[0][0].points.tolist(),
+        "collision_planes": [rig.collision_plane for rig in rigs[0]],
         "landmarks": list(naturust.POINTS), "variants": VARIANTS,
         "models": [{"label": f"{volume:g} mL, {condition}",
                     "rest": [encode(rig.vertices, "<f4") for rig in pair]}
@@ -320,6 +348,10 @@ def page(people, scenarios):
             .replace("__DATA__", json.dumps(data, allow_nan=False, separators=(",", ":")).replace("</", "<\\/")))
     profile["rejected_side_frames"] = {
         name: {key: sum(value["rejections"]) for key, value in case["variants"].items()}
+        for name, (case, _) in profiles.items()
+    }
+    profile["landmark_proxy_conflict_side_frames"] = {
+        name: {key: sum(value["landmark_proxy_conflicts"]) for key, value in case["variants"].items()}
         for name, (case, _) in profiles.items()
     }
     profile.update(total_s=perf_counter() - start, bytes=len(text.encode("utf-8")),
