@@ -1,5 +1,6 @@
 """Exercise the generated HTML offline in Chromium."""
 
+import base64
 import re
 import subprocess
 import sys
@@ -205,3 +206,59 @@ def test_comparison_is_offline_and_shares_playback_and_camera(page, tmp_path, pe
         expect(page.get_by_label("FEM landmarks")).to_be_checked()
         expect(page.get_by_label("Comparison B", exact=True).locator("option")).to_have_count(1)
         expect(page.locator("#metrics-a")).to_contain_text("FEM RMSE")
+
+
+def test_comparison_holds_mesh_and_keeps_live_model_landmarks(page, tmp_path):
+    page.goto(generate(tmp_path, "mesh_viewer", "--compare", "--scenario", "run-unseen"))
+    expect(page.locator("#status")).to_contain_text("1 person")
+    frame = page.evaluate("""() => JSON.parse(document.getElementById('data').textContent)
+        .scenarios['run-unseen'].variants.mesh.diagnostics.findIndex(row => row.rejection)""")
+    assert frame >= 0
+    page.get_by_label("Frame", exact=True).fill(str(frame))
+    expect(page.locator("#pane-b")).to_have_attribute("data-frame", str(frame))
+    expect(page.locator("#metrics-b")).to_contain_text(re.compile("Rejected|held"))
+    screenshots = [base64.b64encode(page.locator(f"#view-{side}").screenshot()).decode() for side in "ab"]
+    masks = page.evaluate("""async images => Promise.all(images.map(async encoded => {
+        const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+        const image = await createImageBitmap(new Blob([bytes], {type: "image/png"}));
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        const mask = [];
+        for (let p = 0; p < data.length; p += 4)
+            if (data[p] === 255 && data[p+1] === 255 && data[p+2] === 255) mask.push(p / 4);
+        return mask;
+    }))""", screenshots)
+    assert len(masks[0]) > 19 and masks[0] == masks[1]
+    right_only = page.evaluate("""() => JSON.parse(document.getElementById('data').textContent)
+        .scenarios['run-unseen'].variants.mesh.first_rejections.findIndex(([left,right]) => !left && right)""")
+    assert right_only >= 0
+    page.get_by_label("Frame", exact=True).fill(str(right_only))
+    expect(page.locator("#metrics-b")).to_contain_text("R mesh held")
+
+
+def test_comparison_waits_for_new_scene_buffers_and_reports_context_loss(page, tmp_path):
+    page.goto(generate(tmp_path, "mesh_viewer", "--compare", "--scenario", "synthetic", "--scenario", "stop"))
+    expect(page.locator("#status")).to_contain_text("1 person")
+    page.evaluate("""() => {
+        const read = Response.prototype.arrayBuffer;
+        const gate = new Promise(resolve => { window.releaseFrameData = resolve; });
+        Response.prototype.arrayBuffer = async function (...args) {
+            await gate;
+            return read.apply(this, args);
+        };
+    }""")
+    page.get_by_label("Scenario", exact=True).select_option("stop")
+    page.get_by_label("Wireframe", exact=True).uncheck()
+    after_browser_frames(page)
+    expect(page.locator("#status")).to_have_text("Loading…")
+    page.evaluate("window.releaseFrameData()")
+    expect(page.locator("#trace-title")).to_have_text("Stop response · N3")
+    expect(page.locator("#status")).to_contain_text("1 person")
+    page.locator("#view-b").evaluate("""canvas => {
+        const gl = canvas.getContext('webgl');
+        gl.getExtension('WEBGL_lose_context').loseContext();
+    }""")
+    expect(page.locator("#status")).to_contain_text("WebGL context lost")
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_disabled()

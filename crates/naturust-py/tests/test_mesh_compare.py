@@ -91,11 +91,28 @@ def test_archived_reference_agrees_with_r1(tmp_path):
     left = stored.reshape(len(case["time_s"]), 2, -1, 3)[:, 0]
     last = np.zeros_like(left[0])
     assert any(frame["rejection"] for frame in mesh["diagnostics"])
+    live = np.frombuffer(gzip.decompress(base64.b64decode(case["landmark_displacement"]["v1"])), dtype="<i2")
+    live_left = live.reshape(len(case["time_s"]), 2, 19, 3)[:, 0]
+    assert live_left * data["scale_m"] == pytest.approx(
+        np.asarray(mesh["landmarks_m"]), abs=data["scale_m"] / 2 + 1e-10)
+    assert any(right and not left for left, right in mesh["first_rejections"])
     for offsets, diagnostic in zip(left, mesh["diagnostics"]):
         if diagnostic["rejection"]:
             assert np.array_equal(offsets, last)
         else:
             last = offsets
+
+
+def test_comparison_works_as_a_module(tmp_path):
+    output = tmp_path / "module-comparison.html"
+    done = subprocess.run(
+        [sys.executable, "-m", "tools.mesh_viewer", "--compare", "--adult",
+         "--scenario", "synthetic", "-o", str(output)],
+        cwd=ROOT, capture_output=True, text=True, timeout=30,
+    )
+    assert done.returncode == 0, done.stderr
+    _, data = payloads(output)
+    assert list(data["scenarios"]) == ["synthetic"]
 
 
 def test_comparison_template_is_protected(tmp_path):

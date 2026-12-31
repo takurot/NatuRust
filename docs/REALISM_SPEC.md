@@ -170,9 +170,9 @@ Both panels use the same technical grid with an added attachment strip.
 The constrained mode pins that strip. Each side has a planar proxy 15 mm
 behind the minimum rest Z coordinate. The grid is open, so volume is
 unavailable. A rejected frame holds the last accepted mesh or the rest
-mesh at startup. Its diagnostics describe the attempted frame. The N3
-plots continue to show the model landmarks, so a display rejection
-cannot hide a model response. The displayed shape uses 0.01 mm
+mesh at startup. The readout identifies the held side and reports the
+attempted frame diagnostics for the left side. White markers and N3
+plots track the current model landmarks independently of the mesh. The displayed shape uses 0.01 mm
 quantization. The charts and archived metrics use the original landmark
 values.
 

@@ -22,6 +22,14 @@ PROBE = r"""
     clears++;
     return clear.apply(this, args);
   };
+  const stores = new Map();
+  const bufferData = WebGLRenderingContext.prototype.bufferData;
+  WebGLRenderingContext.prototype.bufferData = function (target, data, usage) {
+    const binding = target === this.ARRAY_BUFFER ? this.ARRAY_BUFFER_BINDING : this.ELEMENT_ARRAY_BUFFER_BINDING;
+    stores.set(this.getParameter(binding), typeof data === "number" ? data : data.byteLength);
+    return bufferData.call(this, target, data, usage);
+  };
+  window.viewerBufferBytes = () => Array.from(stores.values()).reduce((sum, size) => sum + size, 0);
   const raf = window.requestAnimationFrame;
   window.drawSamples = [];
   window.requestAnimationFrame = callback => raf.call(window, now => {
@@ -52,10 +60,21 @@ def browser_draw(browser, path, comparison):
         page.on("pageerror", lambda error: failures.append(str(error)))
         page.goto(path.as_uri())
         if comparison:
-            play = page.get_by_role("button", name="Play", exact=True)
-            play.click()
-        page.wait_for_function("window.drawSamples.length >= 5", polling=25)
-        page.evaluate("window.drawSamples = []")
+            page.get_by_role("button", name="Play", exact=True).click()
+            page.wait_for_function("window.drawSamples.length >= 2", polling=25)
+            page.evaluate("""() => {
+                const play = document.getElementById('play');
+                if (play.textContent === 'Pause') play.click();
+                const frame = document.getElementById('frame');
+                frame.value = 0;
+                frame.dispatchEvent(new Event('input'));
+                window.drawSamples = [];
+                play.click();
+            }""")
+        else:
+            page.wait_for_function("window.drawSamples.length >= 5", polling=25)
+            page.evaluate("window.drawSamples = []")
+        page.wait_for_function("window.drawSamples.length >= 1", polling=25)
         page.wait_for_timeout(1050)
         samples = page.evaluate("window.drawSamples")
         if failures or len(samples) < 2:
@@ -70,6 +89,7 @@ def browser_draw(browser, path, comparison):
             "fps": (len(samples) - 1) * 1000 / (samples[-1][0] - samples[0][0]),
             "callback_p50_ms": statistics.median(draw_ms),
             "callback_p95_ms": sorted(draw_ms)[math.ceil(.95 * len(draw_ms)) - 1],
+            "webgl_buffer_bytes": page.evaluate("window.viewerBufferBytes()"),
         }
 
 

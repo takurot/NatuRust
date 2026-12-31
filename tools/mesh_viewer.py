@@ -207,7 +207,7 @@ def parse_args(argv):
                                      description="Write a page that plays the surface mesh of one person or a crowd.")
     parser.add_argument("--adult", action="store_true", help="state that every body is an adult (required)")
     parser.add_argument("--people", type=count,
-                        help=f"1 to {MAX_PEOPLE} (default {DEFAULT_PEOPLE}), laid out to fill the window")
+                        help=f"1 to {MAX_PEOPLE} (default {DEFAULT_PEOPLE}, or 1 with --compare)")
     parser.add_argument("--compare", action="store_true", help="export the experimental synchronized comparison")
     parser.add_argument("--scenario", action="append", help="include a scenario in the comparison (repeatable)")
     parser.add_argument("--profile", action="store_true", help="print comparison export timings as JSON")
@@ -218,7 +218,7 @@ def parse_args(argv):
     assets = (TEMPLATE_PATH, RENDERER_PATH, Path(__file__).with_name("mesh_compare.html"),
               Path(__file__).with_name("mesh_compare.js"))
     for asset in assets:
-        if args.output.exists() and args.output.samefile(asset):
+        if args.output.exists() and asset.exists() and args.output.samefile(asset):
             parser.error(f"--output must not replace viewer source {asset.name}")
     if not args.compare and (args.scenario or args.profile):
         parser.error("--scenario and --profile require --compare")
@@ -246,7 +246,10 @@ def compare(args):
     if not hasattr(naturust, "VertexMapAdvanced") or not hasattr(naturust, "drive_from_timed_poses"):
         print("mesh_viewer.py: --compare requires the current NatuRust Python bindings", file=sys.stderr)
         return 2
-    from mesh_compare import SCENARIOS, page as comparison_page
+    if __package__:
+        from .mesh_compare import SCENARIOS, page as comparison_page
+    else:
+        from mesh_compare import SCENARIOS, page as comparison_page
 
     scenarios = tuple(dict.fromkeys(args.scenario or SCENARIOS))
     if any(name not in SCENARIOS for name in scenarios):
@@ -254,7 +257,7 @@ def compare(args):
         return 2
     try:
         text, profile = comparison_page(args.people, scenarios)
-        args.output.write_text(text, encoding="utf-8")
+        args.output.write_bytes(text.encode("utf-8"))
     except (ValueError, OSError) as error:
         print(f"mesh_viewer.py: {error}", file=sys.stderr)
         return 2

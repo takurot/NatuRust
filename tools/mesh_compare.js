@@ -3,6 +3,8 @@ const data = JSON.parse(byId("data").textContent);
 const [rows, cols] = data.shape;
 const vertexCount = rows * cols;
 const components = vertexCount * 3;
+const markerCount = data.points.length;
+const markerComponents = markerCount * 3;
 const scenarioSelect = byId("scenario");
 const personSelect = byId("people");
 const variantSelect = byId("variant");
@@ -14,25 +16,33 @@ const initialView = { yaw: 0, pitch: .3 };
 const view = { ...initialView };
 
 function bytes(base64) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(base64);
   const string = atob(base64);
-  return Uint8Array.from(string, letter => letter.charCodeAt(0));
+  const result = new Uint8Array(string.length);
+  for (let i = 0; i < string.length; i++) result[i] = string.charCodeAt(i);
+  return result;
 }
 
-async function displacement(variant, count) {
-  const compressed = new Blob([bytes(variant.displacement)]);
+async function displacement(encoded, count, vertices) {
+  const compressed = new Blob([bytes(encoded)]);
   const stream = compressed.stream().pipeThrough(new DecompressionStream("gzip"));
   const raw = await new Response(stream).arrayBuffer();
-  if (raw.byteLength !== data.models.length * count * vertexCount * 12)
+  if (raw.byteLength !== data.models.length * count * vertices * 12)
     throw new Error("Incorrect mesh frame length");
   return new Int16Array(raw);
 }
 
 const rest = new Float32Array(data.models.length * 2 * components);
+const markerRest = new Float32Array(data.models.length * 2 * markerComponents);
 let low = [0, 0, 0], high = [.036, .028, .02];
 data.models.forEach((model, i) => model.rest.forEach((side, s) => {
   const values = new Float32Array(bytes(side).buffer);
   if (values.length !== components || !values.every(Number.isFinite)) throw new Error("Invalid rest mesh");
-  rest.set(values, (i * 2 + s) * components);
+  const sideIndex = i * 2 + s;
+  rest.set(values, sideIndex * components);
+  data.points.forEach((point, k) => {
+    markerRest.set(values.subarray(point * 3, point * 3 + 3), sideIndex * markerComponents + k * 3);
+  });
   for (let p = 0; p < values.length; p += 3) {
     for (let axis = 0; axis < 3; axis++) {
       low[axis] = Math.min(low[axis], values[p + axis]);
@@ -58,8 +68,7 @@ for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
                                       vertex, vertex + cols + 1, vertex + 1);
   }
 }
-const index = new Uint16Array([...triangles, ...grid, ...rim, ...data.points]);
-const markerCount = data.points.length;
+const index = new Uint16Array([...triangles, ...grid, ...rim]);
 
 function shader(gl, type, source) {
   const shader = gl.createShader(type);
@@ -94,6 +103,8 @@ class Pane {
 
     this.rest = this.buffer(gl.ARRAY_BUFFER, rest);
     this.frames = gl.createBuffer();
+    this.markerRest = this.buffer(gl.ARRAY_BUFFER, markerRest);
+    this.markerFrames = gl.createBuffer();
     this.reference = this.buffer(gl.ARRAY_BUFFER, new Float32Array(markerCount * 3), gl.DYNAMIC_DRAW);
     this.axes = this.buffer(gl.ARRAY_BUFFER, new Float32Array([0,0,0, .036,0,0, 0,0,0, 0,.028,0, 0,0,0, 0,0,.02]));
     this.buffer(gl.ELEMENT_ARRAY_BUFFER, index);
@@ -112,9 +123,11 @@ class Pane {
     return buffer;
   }
 
-  load(buffer) {
+  load([vertices, markers]) {
     this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.frames);
-    this.gl.bufferData(this.gl.ARRAY_BUFFER, buffer, this.gl.STATIC_DRAW);
+    this.gl.bufferData(this.gl.ARRAY_BUFFER, vertices, this.gl.STATIC_DRAW);
+    this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.markerFrames);
+    this.gl.bufferData(this.gl.ARRAY_BUFFER, markers, this.gl.STATIC_DRAW);
   }
 
   positions(buffer, bytes = 0) {
@@ -122,20 +135,30 @@ class Pane {
     this.gl.vertexAttribPointer(this.position, 3, this.gl.FLOAT, false, 0, bytes);
   }
 
-  mesh(model, side, count, frame) {
+  bindFrame(rest, frames, size, model, side, count, frame) {
     const gl = this.gl;
-    this.positions(this.rest, (model * 2 + side) * components * 4);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.frames);
-    gl.vertexAttribPointer(this.motion, 3, gl.SHORT, false, 0, ((model * count + frame) * 2 + side) * components * 2);
+    this.positions(rest, (model * 2 + side) * size * 4);
+    gl.bindBuffer(gl.ARRAY_BUFFER, frames);
+    gl.vertexAttribPointer(this.motion, 3, gl.SHORT, false, 0, ((model * count + frame) * 2 + side) * size * 2);
     gl.enableVertexAttribArray(this.motion);
+  }
+
+  mesh(model, side, count, frame, wire) {
+    const gl = this.gl;
+    this.bindFrame(this.rest, this.frames, components, model, side, count, frame);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     this.elements(gl.TRIANGLES, 0, triangles.length, 0);
     gl.disable(gl.POLYGON_OFFSET_FILL);
-    if (byId("wire").checked) this.elements(gl.LINES, 1, grid.length, triangles.length);
-    gl.disable(gl.DEPTH_TEST);
+    if (wire) this.elements(gl.LINES, 1, grid.length, triangles.length);
+  }
+
+  landmarks(model, side, count, frame) {
+    const gl = this.gl;
+    this.bindFrame(this.rest, this.frames, components, model, side, count, frame);
     this.elements(gl.LINES, 3, rim.length, triangles.length + grid.length);
-    this.elements(gl.POINTS, 2, markerCount, triangles.length + grid.length + rim.length);
-    gl.enable(gl.DEPTH_TEST);
+    this.bindFrame(this.markerRest, this.markerFrames, markerComponents, model, side, count, frame);
+    gl.uniform1i(this.mode, 2);
+    gl.drawArrays(gl.POINTS, 0, markerCount);
   }
 
   elements(primitive, mode, count, offset) {
@@ -154,10 +177,8 @@ class Pane {
     const points = Float32Array.from(fem.flatMap((xyz, p) => xyz.map((v, a) => v + rest[data.points[p] * 3 + a])));
     this.positions(this.reference);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, points);
-    gl.disable(gl.DEPTH_TEST);
     gl.uniform1i(this.mode, 5);
     gl.drawArrays(gl.POINTS, 0, markerCount);
-    gl.enable(gl.DEPTH_TEST);
   }
 
   draw(state, variant, people, fem) {
@@ -170,12 +191,18 @@ class Pane {
     const w = width / columns, h = height / rows;
     gl.uniformMatrix4fv(this.matrix, false, cameraTransform(bounds, view.yaw, view.pitch, w / h));
     gl.uniform1f(this.pointSize, Math.max(2, Math.min(7, h / 37)));
+    const count = state.case.time_s.length;
+    const wire = byId("wire").checked;
     for (let i = 0; i < people; i++) {
       const x = Math.round((i % columns) * w), y = Math.round(height - (Math.floor(i / columns) + 1) * h);
       gl.viewport(x, y, Math.round(w), Math.round(h));
       gl.scissor(x, y, Math.round(w), Math.round(h));
-      for (let side = 0; side < 2; side++) this.mesh(data.people[i], side, state.case.time_s.length, state.frame);
+      const model = data.people[i];
+      for (let side = 0; side < 2; side++) this.mesh(model, side, count, state.frame, wire);
+      gl.disable(gl.DEPTH_TEST);
+      for (let side = 0; side < 2; side++) this.landmarks(model, side, count, state.frame);
       this.guides(i === 0 && fem);
+      gl.enable(gl.DEPTH_TEST);
     }
     this.canvas.dataset.timeS = state.case.time_s[state.frame];
     this.panel.dataset.frame = state.frame;
@@ -198,11 +225,12 @@ function fit(canvas) {
 function readout(variant, frame, people) {
   const diagnostic = variant.diagnostics[frame];
   const result = [];
-  if (diagnostic.rejection) result.push("Rejected · previous accepted mesh shown");
+  const held = ["L", "R"].filter((_, side) => variant.first_rejections[frame][side]);
+  if (held.length) result.push(held.join("/") + " mesh held · live landmarks shown");
   const percent = (key, label) => {
     if (Number.isFinite(diagnostic[key])) result.push(label + " " + (100 * diagnostic[key]).toFixed(1) + "%");
   };
-  percent("max_edge_strain", "Max edge strain");
+  percent("max_edge_strain", "L max edge strain");
   percent("volume_error", "Volume error");
   for (const [key, name] of [["inverted_triangles", "inversions"], ["penetrating_vertices", "penetrations"],
                               ["self_intersections", "intersections"]])
@@ -288,7 +316,10 @@ function drawCharts(state) {
     active: trajectory.map(({ xy, color }) => ({ xy: xy[state.frame], color })) });
 }
 
-const state = { case: null, frame: 0, variant: "", playing: false, request: null, clock: null, generation: 0 };
+const state = {
+  case: null, frame: 0, variant: "", playing: false, request: null, clock: null,
+  generation: 0, loading: false, failed: false,
+};
 const panes = [];
 const fps = { start: 0, n: 0, value: 0 };
 byId("top").textContent = data.legend_mm + " mm";
@@ -312,11 +343,13 @@ function playing(value) {
 }
 
 function schedule() {
-  if (state.case && state.variant && state.request === null) state.request = requestAnimationFrame(tick);
+  if (state.case && !state.loading && !state.failed && state.request === null)
+    state.request = requestAnimationFrame(tick);
 }
 
 function tick(now) {
   state.request = null;
+  if (!state.case || state.loading || state.failed) return;
   const times = state.case.time_s;
   if (state.playing) {
     const speed = Number(byId("speed").value);
@@ -361,7 +394,9 @@ function stopPending() {
 }
 
 async function select(reset) {
+  if (state.failed) return;
   const generation = ++state.generation;
+  state.loading = true;
   stopPending();
   status.textContent = "Loading…";
   const scenario = data.scenarios[scenarioSelect.value];
@@ -373,15 +408,25 @@ async function select(reset) {
   }
   const choice = variantSelect.value;
   try {
-    const buffers = await Promise.all([scenario.variants.v1, scenario.variants[choice]]
-      .map(variant => displacement(variant, scenario.time_s.length)));
+    const variants = [scenario.variants.v1, scenario.variants[choice]];
+    const count = scenario.time_s.length;
+    const tracks = new Map();
+    for (const { source } of variants) {
+      if (!tracks.has(source))
+        tracks.set(source, displacement(scenario.landmark_displacement[source], count, markerCount));
+    }
+    const buffers = await Promise.all(variants.map(variant => Promise.all([
+      displacement(variant.displacement, count, vertexCount), tracks.get(variant.source),
+    ])));
     if (generation !== state.generation) return;
     panes.forEach((pane, i) => pane.load(buffers[i]));
+    const firstFrame = reset || state.case !== scenario ? 0 : state.frame;
     state.case = scenario;
     state.variant = choice;
     state.curves = curves(state);
+    state.loading = false;
     frameInput.max = scenario.time_s.length - 1;
-    position(reset ? 0 : state.frame);
+    position(firstFrame);
     byId("provenance").textContent = scenario.provenance;
     byId("overlay").hidden = byId("fem-key").hidden = !scenario.reference;
     byId("trace-title").textContent = scenario.stop_s === null ? "N3 displacement by axis" : "Stop response · N3";
@@ -395,24 +440,35 @@ async function select(reset) {
   } catch (error) {
     if (generation !== state.generation) return;
     state.case = null;
+    state.loading = false;
     status.textContent = "Unable to load comparison: " + error.message;
   }
 }
 
 function dragOn(canvas) {
-  let last = null;
+  let drag = null;
   canvas.addEventListener("pointerdown", event => {
+    if (drag) return;
     canvas.setPointerCapture(event.pointerId);
-    last = [event.clientX, event.clientY];
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
   });
   canvas.addEventListener("pointermove", event => {
-    if (!last) return;
-    view.yaw += (event.clientX - last[0]) * .008;
-    view.pitch = Math.max(-1.4, Math.min(1.4, view.pitch + (event.clientY - last[1]) * .008));
-    last = [event.clientX, event.clientY];
+    if (!drag || event.pointerId !== drag.id) return;
+    view.yaw += (event.clientX - drag.x) * .008;
+    view.pitch = Math.max(-1.4, Math.min(1.4, view.pitch + (event.clientY - drag.y) * .008));
+    drag = { ...drag, x: event.clientX, y: event.clientY };
     schedule();
   });
-  canvas.addEventListener("lostpointercapture", () => { last = null; });
+  canvas.addEventListener("lostpointercapture", event => {
+    if (drag && event.pointerId === drag.id) drag = null;
+  });
+}
+
+function contextLost() {
+  state.generation++;
+  state.failed = true;
+  stopPending();
+  status.textContent = "WebGL context lost. Reload the page to resume comparison.";
 }
 
 function pauseAt(frame) {
@@ -424,13 +480,16 @@ function pauseAt(frame) {
 
 try {
   panes.push(new Pane("a"), new Pane("b"));
-  panes.forEach(pane => dragOn(pane.canvas));
+  for (const pane of panes) {
+    dragOn(pane.canvas);
+    pane.canvas.addEventListener("webglcontextlost", contextLost);
+  }
   const resize = new ResizeObserver(schedule);
   [...panes.map(pane => pane.canvas), ...charts].forEach(canvas => resize.observe(canvas));
   scenarioSelect.onchange = () => select(true);
   variantSelect.onchange = () => select(false);
   personSelect.onchange = byId("fem").onchange = byId("wire").onchange = schedule;
-  byId("speed").onchange = () => { state.clock = null; };
+  byId("speed").onchange = () => playing(state.playing);
   byId("reset").onclick = () => { Object.assign(view, initialView); schedule(); };
   byId("prev").onclick = () => pauseAt(state.frame - 1);
   byId("next").onclick = () => pauseAt(state.frame + 1);

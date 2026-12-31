@@ -13,7 +13,10 @@ from typing import NamedTuple, Optional
 import naturust
 import numpy as np
 
-from mesh_viewer import COARSE, DT, FINE, REACH, SPREAD, encode, nice_ceiling_mm, person, surface
+if __package__:
+    from .mesh_viewer import COARSE, DT, FINE, REACH, SPREAD, encode, nice_ceiling_mm, person, surface
+else:
+    from mesh_viewer import COARSE, DT, FINE, REACH, SPREAD, encode, nice_ceiling_mm, person, surface
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -199,6 +202,11 @@ def quantize(values):
     return rounded.astype("<i2")
 
 
+def pack_int16(frames):
+    raw = np.stack(frames).astype("<i2", copy=False).tobytes()
+    return base64.b64encode(gzip.compress(raw, compresslevel=1, mtime=0)).decode("ascii")
+
+
 def shown_frames(times, start):
     stride = max(1, round(1 / (40 * float(times[1] - times[0]))))
     return np.unique(np.r_[np.arange(start, len(times), stride), len(times) - 1])
@@ -222,18 +230,24 @@ def evaluate_case(name, rigs, instances, profile):
     reference = reference_data(data, shown)
     score_times = data.reference.scored_timestamps_s if data.reference else times
     driver = data.drives["v1"][data.score_from:, :3]
-    results = {}
+    results, live = {}, {}
     peak = 0.0
     for source in data.drives:
         variants = ("v1", "mesh") if source == "v1" else ("input", "combined")
+        track = []
         for variant in variants:
-            results[variant] = {"mesh": [], "rejections": np.zeros(len(shown), dtype=int)}
+            results[variant] = {
+                "mesh": [], "source": source, "rejections": np.zeros(len(shown), dtype=int),
+                "first_rejections": np.zeros((len(shown), len(SIDES)), dtype=bool),
+            }
         for i, pair in enumerate(rigs):
             groups = {variant: [] for variant in variants}
+            markers = []
             for s, rig in enumerate(pair):
                 start = perf_counter()
                 landmarks = simulate(rig, data, source)
                 profile["model_s"][source] += perf_counter() - start
+                markers.append(quantize(landmarks[shown]))
                 stop = None
                 if data.stop_s is not None and i == s == 0:
                     stats = compare_trajectories(times, landmarks, landmarks, stop_s=data.stop_s)
@@ -247,6 +261,8 @@ def evaluate_case(name, rigs, instances, profile):
                     groups[variant].append(quantize(offsets))
                     rejected = np.array([bool(d["rejection"]) for d in diagnostics])
                     result["rejections"] += instances[i] * rejected
+                    if i == 0:
+                        result["first_rejections"][:, s] = rejected
                     if i == s == 0:
                         result["diagnostics"] = diagnostics
                         result["stop"] = stop
@@ -259,16 +275,18 @@ def evaluate_case(name, rigs, instances, profile):
                             )
             for variant, offsets in groups.items():
                 results[variant]["mesh"].append(np.stack(offsets, axis=1))
+            track.append(np.stack(markers, axis=1))
+        live[source] = pack_int16(track)
     for result in results.values():
-        raw = np.stack(result.pop("mesh")).tobytes()
-        result["displacement"] = base64.b64encode(gzip.compress(raw, compresslevel=1, mtime=0)).decode("ascii")
+        result["displacement"] = pack_int16(result.pop("mesh"))
         result["rejections"] = result["rejections"].tolist()
+        result["first_rejections"] = result["first_rejections"].tolist()
     return {
         "label": SCENARIOS[name], "provenance": "Archived FEM and chest drive" if data.reference else "Synthetic pose",
         "time_s": times[shown].tolist(), "score_time_s": score_times.tolist(),
         "score_driver_mps2": driver.tolist(), "stop_s": data.stop_s,
         "reference": reference, "reference_quality": data.reference.quality if data.reference else None,
-        "variants": results,
+        "variants": results, "landmark_displacement": live,
     }, peak
 
 
