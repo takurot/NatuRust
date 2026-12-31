@@ -40,7 +40,7 @@ impl std::fmt::Debug for SwayModel {
     }
 }
 
-fn check_tuning(softness: f64, damping: f64) -> Result<(), Error> {
+pub(crate) fn check_tuning(softness: f64, damping: f64) -> Result<(), Error> {
     for (name, value, range) in [
         ("softness", softness, SOFTNESS_RANGE),
         ("damping", damping, DAMPING_RANGE),
@@ -52,7 +52,7 @@ fn check_tuning(softness: f64, damping: f64) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_dt(dt: f64, frame: Option<usize>) -> Result<(), Error> {
+pub(crate) fn check_dt(dt: f64, frame: Option<usize>) -> Result<(), Error> {
     let invalid = |reason| Err(Error::InvalidStep { frame, reason });
     if !(dt > 0.0 && dt.is_finite()) {
         return invalid("dt must be positive and finite");
@@ -63,7 +63,7 @@ fn check_dt(dt: f64, frame: Option<usize>) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_input(drive: &[f64; 9], arm: f64, frame: Option<usize>) -> Result<(), Error> {
+pub(crate) fn check_input(drive: &[f64; 9], arm: f64, frame: Option<usize>) -> Result<(), Error> {
     if !(arm.is_finite() && drive.iter().all(|x| x.is_finite())) {
         return Err(Error::InvalidStep {
             frame,
@@ -76,13 +76,34 @@ fn check_input(drive: &[f64; 9], arm: f64, frame: Option<usize>) -> Result<(), E
     Ok(())
 }
 
-fn flatten(drive: &Drive) -> [f64; 9] {
+pub(crate) fn flatten(drive: &Drive) -> [f64; 9] {
     let [f, w, a] = [
         drive.specific_force,
         drive.angular_velocity,
         drive.angular_acceleration,
     ];
     [f[0], f[1], f[2], w[0], w[1], w[2], a[0], a[1], a[2]]
+}
+
+pub(crate) fn validate_run(
+    dt: f64,
+    drives: &[Drive],
+    arms: &[f64],
+    out_len: usize,
+) -> Result<(), Error> {
+    for actual in [arms.len(), out_len] {
+        if actual != drives.len() {
+            return Err(Error::LengthMismatch {
+                expected: drives.len(),
+                actual,
+            });
+        }
+    }
+    check_dt(dt, (!drives.is_empty()).then_some(0))?;
+    for (i, (drive, &arm)) in drives.iter().zip(arms).enumerate() {
+        check_input(&flatten(drive), arm, Some(i))?;
+    }
+    Ok(())
 }
 
 /// Specific force at the resting centre of the tissue.
@@ -146,25 +167,14 @@ impl SwayModel {
         arms: &[f64],
         out: &mut [Points],
     ) -> Result<(), Error> {
-        for actual in [arms.len(), out.len()] {
-            if actual != drives.len() {
-                return Err(Error::LengthMismatch {
-                    expected: drives.len(),
-                    actual,
-                });
-            }
-        }
-        check_dt(dt, (!drives.is_empty()).then_some(0))?;
-        for (i, (drive, &arm)) in drives.iter().zip(arms).enumerate() {
-            check_input(&flatten(drive), arm, Some(i))?;
-        }
+        validate_run(dt, drives, arms, out.len())?;
         for ((drive, &arm), o) in drives.iter().zip(arms).zip(out) {
             *o = self.advance(dt, flatten(drive), arm);
         }
         Ok(())
     }
 
-    fn advance(&mut self, dt: f64, mut d: [f64; 9], arm: f64) -> Points {
+    pub(crate) fn advance(&mut self, dt: f64, mut d: [f64; 9], arm: f64) -> Points {
         let mut p = arm;
         if self.options.side == Side::Right {
             for k in [0, 4, 5, 7, 8] {
