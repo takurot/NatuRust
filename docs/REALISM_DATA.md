@@ -28,6 +28,8 @@ Four running sports references are doubtful. The accepted sports dance reference
 
 Use a private registry directory for trajectories whose licenses restrict redistribution. The commands below keep the trajectory in place, register the case with its SHA-256 checksum, and validate it against the other registered entries.
 
+The checker compares parsed numeric samples to detect duplicate trajectories across decimal formats, CSV quoting, and signed zeros. When a manifest is named through a symlink, CSV paths are relative to the target manifest's directory.
+
 ```sh
 python -m validation.datasets --registry /path/to/authorized/manifest.json register /path/to/case.json
 python -m validation.datasets --registry /path/to/authorized/manifest.json check

@@ -7,9 +7,11 @@ import json
 import math
 import os
 import re
+import struct
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from typing import NamedTuple
 
 from .archive import historical_report
 
@@ -18,6 +20,7 @@ DEFAULT_REGISTRY = Path(__file__).with_name("manifest.json")
 POINTS = ("T1", "T2", "U1", "U2", "U3", "U4", "U5", "M1", "M2", "M3", "M4", "M5",
           "N1", "N2", "N3", "N4", "N5", "B2", "B3")
 HEADER = ["time_s"] + [f"{point}_{axis}_m" for point in POINTS for axis in "xyz"]
+NUMERIC_ROW = struct.Struct(f"!{len(HEADER)}d")
 SPLITS = ("train", "validation", "test")
 MODALITIES = ("fem", "human")
 MOTIONS = ("walk", "run", "stop", "turn", "dance", "jump_landing", "arm_raise", "posture_change")
@@ -29,6 +32,11 @@ FIELDS = {
 }
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9_.-]{0,79}\Z")
 CHECKS = ("convergence", "mesh_resolution", "contact", "element_orientation")
+
+
+class _TrajectoryDigests(NamedTuple):
+    checksum: str
+    samples: str
 
 
 def _fields(value, expected, label):
@@ -136,12 +144,13 @@ def _file_path(directory, filename):
     return resolved
 
 
-def _trajectory_digest(directory, filename):
+def _trajectory_digests(directory, filename):
     path = _file_path(directory, filename)
     raw = path.read_bytes().replace(b"\r\n", b"\n")
     reader = csv.reader(io.StringIO(raw.decode("utf-8"), newline=""), strict=True)
     if next(reader, None) != HEADER:
         raise ValueError(f"{filename}: expected time_s and 19 landmark XYZ columns in POINTS order")
+    samples = hashlib.sha256()
     previous = -1.0
     count = 0
     for row in reader:
@@ -156,10 +165,16 @@ def _trajectory_digest(directory, filename):
             raise ValueError(f"{filename}: row {reader.line_num} must contain finite values")
         if numbers[0] < 0 or numbers[0] <= previous:
             raise ValueError(f"{filename}: timestamps must be nonnegative and strictly increasing")
+        samples.update(NUMERIC_ROW.pack(*(0.0 if value == 0.0 else value for value in numbers)))
         previous = numbers[0]
     if count < 3:
         raise ValueError(f"{filename}: at least three trajectory samples are required")
-    return hashlib.sha256(raw).hexdigest()
+    return _TrajectoryDigests(hashlib.sha256(raw).hexdigest(), samples.hexdigest())
+
+
+def _reject_duplicate_samples(case_id, digest, known):
+    if digest in known:
+        raise ValueError(f"{case_id}: duplicate trajectory samples")
 
 
 def _check_splits(entries):
@@ -193,9 +208,20 @@ def _read_json(path):
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_keys)
 
 
+def _manifest_path(path):
+    try:
+        return Path(path).resolve()
+    except RuntimeError as exc:
+        raise ValueError(f"{path}: cannot resolve manifest path") from exc
+
+
 def load_registry(path=DEFAULT_REGISTRY):
     """Read a manifest and verify content hashes, trajectories and split independence."""
-    path = Path(path)
+    entries, _ = _load_registry(_manifest_path(path))
+    return entries
+
+
+def _load_registry(path):
     manifest = _read_json(path)
     _fields(manifest, ("schema_version", "entries"), "manifest")
     if type(manifest["schema_version"]) is not int or manifest["schema_version"] != SCHEMA_VERSION:
@@ -204,11 +230,14 @@ def load_registry(path=DEFAULT_REGISTRY):
         raise ValueError("manifest.entries: expected a list")
     entries = [_entry(entry, stored=True) for entry in manifest["entries"]]
     _check_splits(entries)
+    known = set()
     for entry in entries:
-        actual = _trajectory_digest(path.parent, entry["file"])
-        if actual != entry["sha256"]:
+        digests = _trajectory_digests(path.parent, entry["file"])
+        if digests.checksum != entry["sha256"]:
             raise ValueError(f"{entry['file']}: checksum does not match the registry")
-    return entries
+        _reject_duplicate_samples(entry["id"], digests.samples, known)
+        known.add(digests.samples)
+    return entries, known
 
 
 @contextmanager
@@ -239,16 +268,17 @@ def _write(path, entries):
 
 def register(path, metadata_path):
     """Validate and atomically register a local numeric trajectory."""
-    path = Path(path).resolve()
+    path = _manifest_path(path)
     metadata = _entry(_read_json(Path(metadata_path)), stored=False)
-    digest = _trajectory_digest(path.parent, metadata["file"])
-    candidate = {**metadata, "sha256": digest}
+    digests = _trajectory_digests(path.parent, metadata["file"])
+    candidate = {**metadata, "sha256": digests.checksum}
     with _write_lock(path):
-        entries = load_registry(path) if path.exists() else []
+        entries, known = _load_registry(path) if path.exists() else ([], set())
         if candidate in entries:
             return candidate
         updated = sorted([*entries, candidate], key=lambda entry: entry["id"])
         _check_splits(updated)
+        _reject_duplicate_samples(candidate["id"], digests.samples, known)
         _write(path, updated)
     return candidate
 

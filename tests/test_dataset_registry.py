@@ -1,6 +1,7 @@
 """Registry behavior exercised through the dataset CLI."""
 
 import csv
+import hashlib
 import json
 import subprocess
 import sys
@@ -119,6 +120,85 @@ def test_split_rejects_same_trajectory_under_different_labels(tmp_path):
     assert run(tmp_path, "register", str(a)).returncode == 0
     done = run(tmp_path, "register", str(b))
     assert done.returncode != 0 and "duplicate trajectory" in done.stderr
+
+
+def reformat_trajectory(path):
+    header, *rows = csv.reader(path.read_text(encoding="utf-8").splitlines())
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream, quoting=csv.QUOTE_ALL, lineterminator="\n")
+        writer.writerow(header)
+        writer.writerows(
+            ["-0.0" if not float(value) else f"{float(value):.17e}" for value in row]
+            for row in rows
+        )
+
+
+@pytest.mark.parametrize("split", ["train", "test"])
+def test_registration_rejects_reformatted_samples(tmp_path, split):
+    first, first_path = make_case(tmp_path)
+    metadata, second_path = make_case(tmp_path, "case-b", split=split)
+    if split == "train":
+        metadata["sequence_id"] = first["sequence_id"]
+        second_path.write_text(json.dumps(metadata), encoding="utf-8")
+    reformat_trajectory(tmp_path / "case-b.csv")
+
+    assert run(tmp_path, "register", str(first_path)).returncode == 0
+    manifest = tmp_path / "registry.json"
+    before = manifest.read_bytes()
+    done = run(tmp_path, "register", str(second_path))
+    assert done.returncode == 2
+    assert "duplicate trajectory" in done.stderr
+    assert manifest.read_bytes() == before
+
+
+def test_loading_rejects_reformatted_samples_in_existing_manifest(tmp_path):
+    _, first = make_case(tmp_path)
+    second, _ = make_case(tmp_path, "case-b", split="test")
+    csv_path = tmp_path / "case-b.csv"
+    reformat_trajectory(csv_path)
+
+    assert run(tmp_path, "register", str(first)).returncode == 0
+    manifest_path = tmp_path / "registry.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["entries"].append({**second, "sha256": hashlib.sha256(csv_path.read_bytes()).hexdigest()})
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    for command in ("check", "report"):
+        done = run(tmp_path, command)
+        assert done.returncode == 2 and "duplicate trajectory" in done.stderr
+
+
+def test_register_check_and_report_resolve_the_same_manifest_directory(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    _, case_path = make_case(data)
+    target = data / "registry.json"
+    alias = tmp_path / "registry.json"
+    try:
+        alias.symlink_to(target)
+    except (NotImplementedError, OSError):
+        pytest.skip("symbolic links unavailable")
+
+    done = run(tmp_path, "register", str(case_path))
+    assert done.returncode == 0, done.stderr
+    assert target.is_file() and alias.is_symlink()
+    done = run(tmp_path, "check")
+    assert done.returncode == 0, done.stderr
+    done = run(tmp_path, "report")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["independent"]["fem"]["eligible_by_split"]["train"] == ["case-a"]
+
+
+def test_check_rejects_manifest_symlink_loop(tmp_path):
+    manifest = tmp_path / "registry.json"
+    try:
+        manifest.symlink_to(manifest)
+    except (NotImplementedError, OSError):
+        pytest.skip("symbolic links unavailable")
+
+    done = run(tmp_path, "check")
+    assert done.returncode == 2
+    assert done.stderr.startswith("dataset registry:")
 
 
 @pytest.mark.parametrize(("field", "value"), [
