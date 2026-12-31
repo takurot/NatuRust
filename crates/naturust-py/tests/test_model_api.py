@@ -30,7 +30,7 @@ def both(make):
 def test_exports_every_name_of_natupy():
     assert naturust.__all__ == natupy.__all__ + [
         "VertexMap", "drive_from_timed_poses", "CausalDriveFilter", "VertexMapAdvanced", "MeshFrameError",
-        "BodyProfile", "ProfileModel",
+        "BodyProfile", "ProfileModel", "BiomechanicsV2",
     ]
     assert all(hasattr(naturust, name) for name in natupy.__all__)
 

@@ -45,7 +45,7 @@ pub(crate) fn parse_condition(condition: &Bound<'_, PyAny>) -> PyResult<Conditio
     }
 }
 
-fn parse_volume(volume: &Bound<'_, PyAny>) -> PyResult<Volume> {
+pub(crate) fn parse_volume(volume: &Bound<'_, PyAny>) -> PyResult<Volume> {
     let py = volume.py();
     let volumes = PyTuple::new(py, VOLUMES_ML)?;
     let fail = || -> PyResult<PyErr> {
@@ -76,7 +76,7 @@ pub(crate) fn parse_side(side: &Bound<'_, PyAny>) -> PyResult<Side> {
 }
 
 /// natupy's `low <= x <= high` check on Python objects, then `float(x)`.
-fn parse_knobs(values: [&Bound<'_, PyAny>; 2]) -> PyResult<[f64; 2]> {
+pub(crate) fn parse_knobs(values: [&Bound<'_, PyAny>; 2]) -> PyResult<[f64; 2]> {
     for (x, (name, low, high)) in values.iter().zip(KNOBS) {
         let py = x.py();
         if !(PyFloat::new(py, low).le(x)? && x.le(high)?) {
@@ -117,6 +117,32 @@ pub(crate) fn parse_drive(drive: &Bound<'_, PyAny>) -> PyResult<([f64; 9], usize
     Ok((values, count))
 }
 
+pub(crate) fn points_dict<'py>(py: Python<'py>, points: &Points) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    for (point, xyz) in points.iter() {
+        dict.set_item(point_name(py, point), PyTuple::new(py, xyz)?)?;
+    }
+    Ok(dict)
+}
+
+pub(crate) fn positions_dict<'py>(
+    py: Python<'py>,
+    rest: &Points,
+    displacement: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    for (point, rest) in rest.iter() {
+        let name = point_name(py, point);
+        let moved = displacement.get_item(&name)?;
+        let mut sums = Vec::with_capacity(3);
+        for (a, b) in rest.iter().zip(moved.try_iter()?) {
+            sums.push(PyFloat::new(py, *a).add(b?)?);
+        }
+        dict.set_item(name, PyTuple::new(py, sums)?)?;
+    }
+    Ok(dict)
+}
+
 pub(crate) fn drive_row(d: [f64; 9]) -> Drive {
     Drive {
         specific_force: [d[0], d[1], d[2]],
@@ -129,7 +155,7 @@ pub(crate) fn drives_and_arms(
     drives: &Bound<'_, PyAny>,
     arms: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<(Vec<Drive>, Vec<f64>)> {
-    let drives: Vec<Drive> = arrays::rows::<9>(drives, "drives")?
+    let drives: Vec<_> = arrays::rows::<9>(drives, "drives")?
         .into_iter()
         .map(drive_row)
         .collect();
@@ -140,10 +166,10 @@ pub(crate) fn drives_and_arms(
     Ok((drives, arms))
 }
 
-pub(crate) fn points_array<'py>(
-    py: Python<'py>,
+pub(crate) fn points_array(
+    py: Python<'_>,
     out: Vec<Points>,
-) -> PyResult<Bound<'py, PyArrayDyn<f64>>> {
+) -> PyResult<Bound<'_, PyArrayDyn<f64>>> {
     let frames = out.len();
     let values = out
         .into_iter()
@@ -152,14 +178,6 @@ pub(crate) fn points_array<'py>(
         .into_flattened()
         .into_flattened();
     arrays::new_array(py, values, [frames, 19, 3])
-}
-
-pub(crate) fn points_dict<'py>(py: Python<'py>, points: &Points) -> PyResult<Bound<'py, PyDict>> {
-    let dict = PyDict::new(py);
-    for (point, xyz) in points.iter() {
-        dict.set_item(point_name(py, point), PyTuple::new(py, xyz)?)?;
-    }
-    Ok(dict)
 }
 
 fn point_name(py: Python<'_>, point: Point) -> Bound<'_, PyString> {
@@ -264,12 +282,11 @@ impl SwayModel {
                 repr(a)?
             )));
         }
-        let drive = drive_row(d);
         // Borrowed only now: converting the drive may run Python code that reads this model.
         let moved = slf
             .try_borrow_mut()?
             .inner
-            .step(dt_value, &drive, p)
+            .step(dt_value, &drive_row(d), p)
             .map_err(to_py_err)?;
         points_dict(py, &moved)
     }
@@ -307,17 +324,7 @@ impl SwayModel {
         py: Python<'py>,
         displacement: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let dict = PyDict::new(py);
-        for (point, rest) in self.inner.rest().iter() {
-            let name = point_name(py, point);
-            let moved = displacement.get_item(&name)?;
-            let mut sums = Vec::with_capacity(3);
-            for (a, b) in rest.iter().zip(moved.try_iter()?) {
-                sums.push(PyFloat::new(py, *a).add(b?)?);
-            }
-            dict.set_item(name, PyTuple::new(py, sums)?)?;
-        }
-        Ok(dict)
+        positions_dict(py, self.inner.rest(), displacement)
     }
 
     #[getter]

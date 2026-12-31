@@ -1,6 +1,6 @@
 //! `SwayModel`, following the step order of docs/SPEC.md 4.2.
 use crate::coefficients::{self, coefficients, Coefficients, OUTPUTS};
-use crate::dynamics::Dynamics;
+use crate::dynamics::{DissipationBranch, Dynamics};
 use crate::history::History;
 use crate::math::{cross, lag, weighted_sums};
 use crate::readout::read;
@@ -174,7 +174,17 @@ impl SwayModel {
         Ok(())
     }
 
-    pub(crate) fn advance(&mut self, dt: f64, mut d: [f64; 9], arm: f64) -> Points {
+    pub(crate) fn advance(&mut self, dt: f64, d: [f64; 9], arm: f64) -> Points {
+        self.advance_with::<true, _>(dt, d, arm, &mut ())
+    }
+
+    pub(crate) fn advance_with<const HISTORY: bool, B: DissipationBranch>(
+        &mut self,
+        dt: f64,
+        mut d: [f64; 9],
+        arm: f64,
+        branch: &mut B,
+    ) -> Points {
         let mut p = arm;
         if self.options.side == Side::Right {
             for k in [0, 4, 5, 7, 8] {
@@ -183,7 +193,11 @@ impl SwayModel {
             p = -p;
         }
         if let Some((d0, p0)) = self.last {
-            self.dynamics.step(dt, &d0, &d, p0, p);
+            if HISTORY {
+                self.dynamics.step(dt, &d0, &d, p0, p);
+            } else {
+                self.dynamics.step_with(dt, &d0, &d, p0, p, branch);
+            }
             if self.volume != Volume::Ml743_54 {
                 let c = &self.c.dynamics;
                 self.force = lag(
@@ -198,16 +212,18 @@ impl SwayModel {
         self.last = Some((d, p));
         let (z, v) = (self.dynamics.z(), self.dynamics.v());
         let mut out = read(&self.c.readout, z, v, &self.force, p);
-        if let Some(extra) = &mut self.extra {
-            out = extra.step(dt, &d, p, z, v, &out);
-        }
-        let history = self.history.step(dt, &d, p);
-        let (weights, cap) = (&self.c.history.weights, self.c.history.cap_mm);
-        let sums = weighted_sums::<OUTPUTS>(weights, &history);
-        for (x, &sum) in out.iter_mut().zip(&sums) {
-            // max(-cap, min(cap, sum)) as Python evaluates it.
-            let low = if sum < cap { sum } else { cap };
-            *x += 0.001 * if low > -cap { low } else { -cap };
+        if HISTORY {
+            if let Some(extra) = &mut self.extra {
+                out = extra.step(dt, &d, p, z, v, &out);
+            }
+            let history = self.history.step(dt, &d, p);
+            let (weights, cap) = (&self.c.history.weights, self.c.history.cap_mm);
+            let sums = weighted_sums::<OUTPUTS>(weights, &history);
+            for (x, &sum) in out.iter_mut().zip(&sums) {
+                // max(-cap, min(cap, sum)) as Python evaluates it.
+                let low = if sum < cap { sum } else { cap };
+                *x += 0.001 * if low > -cap { low } else { -cap };
+            }
         }
         let sign = sign(self.options.side);
         Points::from(std::array::from_fn(|i| {

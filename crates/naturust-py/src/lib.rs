@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyFloat;
 
 mod arrays;
+mod biomechanics_v2;
 mod drive;
 mod model;
 mod motion;
@@ -41,6 +42,7 @@ fn repr(x: &Bound<'_, PyAny>) -> PyResult<String> {
 fn _naturust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("NotAdultError", m.py().get_type::<NotAdultError>())?;
     m.add_class::<model::SwayModel>()?;
+    m.add_class::<biomechanics_v2::BiomechanicsV2>()?;
     m.add_class::<motion::CausalDriveFilter>()?;
     m.add_class::<profile::BodyProfile>()?;
     m.add_class::<profile::ProfileModel>()?;

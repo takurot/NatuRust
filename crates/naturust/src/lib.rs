@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod biomechanics_v2;
 mod coefficients;
 mod drive;
 mod dynamics;
@@ -15,6 +16,7 @@ mod types;
 mod vertex_map;
 mod vertex_map_advanced;
 
+pub use biomechanics_v2::{BiomechanicsV2, V2Config, V2_SCHEMA_VERSION};
 pub use drive::{arm_swing, drive_from_poses};
 pub use error::Error;
 pub use model::SwayModel;
