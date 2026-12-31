@@ -444,7 +444,7 @@ async function select(reset) {
     byId("trace-title").textContent = scenario.stop_s === null ? "N3 displacement by axis" : "Stop response · N3";
     byId("detail").textContent = `${data.models[0].label}, left side · Trace colors X coral, Y green, Z blue. ` +
       "A solid, B dashed, FEM dotted. The rendered grid is an open technical surface. " +
-      (choice === "physics" ? "V2 uses the same chest drive and Gaussian mesh as A. " : "") +
+      (choice === "physics" ? "V2 uses the same chest drive and Gaussian mesh as A. Its independent validation is pending. " : "") +
       (scenario.reference ? "FEM RMSE uses all scored frames and the archived chest drive." :
        scenario.reference_quality ? "FEM overlay unavailable for this quality flag: " + scenario.reference_quality + "." :
        "The timestamped path uses the same synthetic pose motion. No measured human tracks are included.");

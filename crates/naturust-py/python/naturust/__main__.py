@@ -10,6 +10,9 @@ from . import CONDITIONS, POINTS, VOLUMES_ML, SwayModel
 COLUMNS = "t,fx,fy,fz,wx,wy,wz,ax,ay,az,p".split(",")
 
 
+_EXPERIMENTAL_MAX_STEP_S = 0.1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="naturust", description=__doc__)
     ap.add_argument("input", help="CSV with the header " + ",".join(COLUMNS) + " (use - for stdin)")
@@ -25,7 +28,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         model_type = SwayModel
-        if a.model == "experimental-v2":
+        experimental = a.model == "experimental-v2"
+        if experimental:
             from . import BiomechanicsV2
 
             model_type = BiomechanicsV2
@@ -38,7 +42,10 @@ def main(argv=None):
         data = [[float(r[k]) for k in COLUMNS] for r in rows]
         out, last = [], None
         for row, (t, *drive, p) in enumerate(data, 1):
-            dt = data[1][0] - t if last is None else t - last
+            start, end = (t, data[1][0]) if last is None else (last, t)
+            dt = end - start
+            if experimental and end <= start + _EXPERIMENTAL_MAX_STEP_S:
+                dt = min(dt, _EXPERIMENTAL_MAX_STEP_S)
             moved = model.step(dt, drive, p)
             if not all(math.isfinite(x) for k in POINTS for x in moved[k]):
                 raise ValueError(f"row {row}: the result is not finite")

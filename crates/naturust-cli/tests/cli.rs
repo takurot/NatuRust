@@ -413,3 +413,22 @@ fn experimental_v2_is_an_explicit_model_choice() {
     );
     assert_fails(&missing_adult, "pass --adult to confirm");
 }
+
+#[test]
+fn experimental_v2_accepts_csv_intervals_at_ten_hertz() {
+    let options = [
+        "-",
+        "--volume",
+        "400",
+        "--adult",
+        "--model",
+        "experimental-v2",
+    ];
+    let csv = ["0", "0.1", "0.2", "0.3", "0.4"]
+        .into_iter()
+        .enumerate()
+        .fold(sample(5), |csv, (i, time)| set_cell(&csv, i + 1, 0, time));
+    assert_eq!(stdout(&run(&options, csv.as_bytes())).lines().count(), 6);
+    let too_long = set_cell(&csv, 5, 0, "0.400001");
+    assert_fails(&run(&options, too_long.as_bytes()), "0.1");
+}

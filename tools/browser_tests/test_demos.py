@@ -55,6 +55,7 @@ def test_experimental_v2_plays_the_same_archived_time_offline(page, tmp_path):
     page.get_by_label("Comparison B", exact=True).select_option("physics")
     expect(page.locator("#pane-b")).to_have_attribute("data-variant", "physics")
     expect(page.locator("#detail")).to_contain_text("same chest drive and Gaussian mesh as A")
+    expect(page.locator("#detail")).to_contain_text("independent validation is pending")
     page.get_by_role("button", name="Next frame").click()
     expect(page.locator("#pane-a")).to_have_attribute("data-frame", "1")
     expect(page.locator("#pane-b")).to_have_attribute("data-frame", "1")

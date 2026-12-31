@@ -116,7 +116,7 @@ fn run_steps(
     step: impl FnMut(f64, &Drive, f64) -> Result<Points, Error>,
 ) -> Result<(), Failure> {
     let rows = input::read(&args.input)?;
-    let text = render(&rows, step)?;
+    let text = render(&rows, args.model, step)?;
     write_output(&args.output, text.as_bytes())
 }
 
@@ -141,6 +141,7 @@ fn model_options(args: &Args) -> Result<(Volume, Condition, Options), Error> {
 
 fn render(
     rows: &[input::Row],
+    model: ModelArg,
     mut step: impl FnMut(f64, &Drive, f64) -> Result<Points, Error>,
 ) -> Result<String, String> {
     let mut text = String::from("t");
@@ -151,11 +152,12 @@ fn render(
     }
     text.push('\n');
     for (i, row) in rows.iter().enumerate() {
-        let dt = if i == 0 {
-            rows[1].t - row.t
+        let (start, end) = if i == 0 {
+            (row.t, rows[1].t)
         } else {
-            row.t - rows[i - 1].t
+            (rows[i - 1].t, row.t)
         };
+        let dt = step_seconds(start, end, model);
         let moved = step(dt, &row.drive, row.arm).map_err(|e| format!("row {}: {e}", i + 1))?;
         if moved
             .iter()
@@ -171,6 +173,16 @@ fn render(
         text.push('\n');
     }
     Ok(text)
+}
+
+fn step_seconds(start: f64, end: f64, model: ModelArg) -> f64 {
+    const EXPERIMENTAL_MAX_STEP_S: f64 = 0.1;
+    let dt = end - start;
+    if matches!(model, ModelArg::ExperimentalV2) && end <= start + EXPERIMENTAL_MAX_STEP_S {
+        dt.min(EXPERIMENTAL_MAX_STEP_S)
+    } else {
+        dt
+    }
 }
 
 fn write_output(path: &Path, bytes: &[u8]) -> Result<(), Failure> {

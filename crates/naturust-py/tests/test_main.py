@@ -82,3 +82,22 @@ def test_experimental_v2_cli_matches_explicit_python_model(tmp_path):
         dt = time_s - rows[index - 1][0] if index else rows[1][0] - time_s
         points = model.step(dt, values, arm)
         assert got[index][1:] == [f"{value * 1000:.6f}" for point in POINTS for value in points[point]]
+
+
+def test_experimental_v2_accepts_csv_intervals_at_ten_hertz(tmp_path, capsys):
+    source = tmp_path / "10hz.csv"
+    output = tmp_path / "v2.csv"
+    options = [str(source), "--volume", "400", "--adult", "--model", "experimental-v2", "-o", str(output)]
+    rows = [",".join(ours.COLUMNS)] + [f"{t},0,-9.81,0,0,0,0,0,0,0,0" for t in ("0", "0.1", "0.2", "0.3", "0.4")]
+    source.write_text("\n".join(rows) + "\n")
+    ours.main(options)
+    assert len(output.read_text().splitlines()) == 6
+    output.unlink()
+
+    rows[-1] = rows[-1].replace("0.4,", "0.400001,", 1)
+    source.write_text("\n".join(rows) + "\n")
+    with pytest.raises(SystemExit) as exc:
+        ours.main(options)
+    assert exc.value.code == 2
+    assert "0.1" in capsys.readouterr().err
+    assert not output.exists()
