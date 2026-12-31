@@ -122,7 +122,7 @@ pub(crate) fn validate_run_with(
     arms: &[f64],
     out_len: usize,
     check_dt: impl FnOnce(f64, Option<usize>) -> Result<(), Error>,
-    check_input: impl Fn(&[f64; 9], f64, Option<usize>) -> Result<(), Error>,
+    mut check_input: impl FnMut(&[f64; 9], f64, Option<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     for actual in [arms.len(), out_len] {
         if actual != drives.len() {

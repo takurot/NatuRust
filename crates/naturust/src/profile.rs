@@ -184,23 +184,19 @@ impl ProfileModel {
             frame,
             reason: "profile advance produced non-finite values",
         };
-        if !self.lower.motion_is_finite() || !finite_points(&lower) {
+        if !self.lower.motion_is_finite() || !lower.is_finite() {
             return Err(invalid());
         }
         if let Some((upper, fraction)) = &mut self.upper {
             let upper_points = upper.advance(dt, drive, arm);
-            if !upper.motion_is_finite() || !finite_points(&upper_points) {
+            if !upper.motion_is_finite() || !upper_points.is_finite() {
                 return Err(invalid());
             }
             let points = blend(&lower, &upper_points, *fraction);
-            return finite_points(&points).then_some(points).ok_or_else(invalid);
+            return points.is_finite().then_some(points).ok_or_else(invalid);
         }
         Ok(lower)
     }
-}
-
-fn finite_points(points: &Points) -> bool {
-    points.as_array().iter().flatten().all(|x| x.is_finite())
 }
 
 fn blend(lower: &Points, upper: &Points, t: f64) -> Points {

@@ -181,6 +181,91 @@ fn experimental_modes_stay_finite_after_three_minutes_and_settle() {
 }
 
 #[test]
+fn experimental_modes_reject_nonfinite_motion_without_committing() {
+    const FRAMES: usize = 1500;
+    let extreme = Drive {
+        angular_velocity: [40.0; 3],
+        angular_acceleration: [1000.0; 3],
+        ..Drive::AT_REST
+    };
+    let drives = vec![extreme; FRAMES];
+    let mut arms = vec![0.0; FRAMES];
+    for config in [V2Config::NoHistory, MAXWELL] {
+        let mut baseline = BiomechanicsV2::with_config(
+            Volume::Ml400,
+            Condition::None,
+            true,
+            Options {
+                softness: 2.0,
+                damping: 0.25,
+                ..Options::default()
+            },
+            config,
+        )
+        .unwrap();
+        baseline.step(DT, &Drive::AT_REST, 0.0).unwrap();
+        let mut stepped = baseline.clone();
+        let frame = (0..FRAMES)
+            .find(|&i| {
+                let mut previous = stepped.clone();
+                match stepped.step(DT, &extreme, 0.0) {
+                    Ok(output) => {
+                        assert!(
+                            output.as_array().iter().flatten().all(|x| x.is_finite()),
+                            "{config:?} frame {i}"
+                        );
+                        false
+                    }
+                    Err(error) => {
+                        assert!(matches!(error, Error::InvalidStep { frame: None, .. }));
+                        let output = previous.step(0.0001, &Drive::AT_REST, 0.0).unwrap();
+                        assert_eq!(stepped.step(0.0001, &Drive::AT_REST, 0.0).unwrap(), output);
+                        true
+                    }
+                }
+            })
+            .expect(
+                "sustained extreme rotation must be rejected before returning nonfinite output",
+            );
+        let mut batch = baseline.clone();
+        let sentinel = *batch.rest();
+        let mut out = vec![sentinel; FRAMES];
+        arms[FRAMES - 1] = f64::NAN;
+        assert!(frame < FRAMES - 1);
+        assert!(matches!(
+            batch.run(DT, &drives, &arms, &mut out),
+            Err(Error::InvalidStep { frame: Some(i), .. }) if i == frame
+        ));
+        assert!(out.iter().all(|output| *output == sentinel));
+        assert_eq!(
+            batch.step(DT, &drive(DT), 0.2),
+            baseline.step(DT, &drive(DT), 0.2)
+        );
+        arms[FRAMES - 1] = 0.0;
+    }
+}
+
+#[test]
+fn successful_experimental_batches_match_repeated_steps_and_continue() {
+    let drives: [Drive; 60] = std::array::from_fn(|i| drive((i + 1) as f64 * DT));
+    let arms: [f64; 60] = std::array::from_fn(|i| (4.0 * i as f64 * DT).sin());
+    for config in [V2Config::NoHistory, MAXWELL] {
+        let mut batched = model(config);
+        batched.step(DT, &drive(0.0), 0.0).unwrap();
+        let mut single = batched.clone();
+        let mut out = [Points::default(); 60];
+        batched.run(DT, &drives, &arms, &mut out).unwrap();
+        for (i, (&drive, &arm)) in drives.iter().zip(&arms).enumerate() {
+            assert_eq!(out[i], single.step(DT, &drive, arm).unwrap());
+        }
+        assert_eq!(
+            batched.step(DT, &Drive::AT_REST, 0.0),
+            single.step(DT, &Drive::AT_REST, 0.0),
+        );
+    }
+}
+
+#[test]
 fn relaxation_refines_toward_a_small_step_trajectory() {
     let t = 0.8;
     let result = |n: usize| {

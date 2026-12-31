@@ -1,5 +1,5 @@
 use crate::dynamics::{DissipationBranch, DOF};
-use crate::model::{check_bounded_input, check_dt, check_input, flatten, validate_run_with};
+use crate::model::{check_bounded_input, check_dt, flatten, validate_run_with};
 use crate::{Condition, Drive, Error, Options, Points, Side, SwayModel, Volume};
 
 /// Version of the experimental coefficient and residual contract.
@@ -126,23 +126,15 @@ impl BiomechanicsV2 {
         })
     }
 
-    fn validate_dt(&self, dt: f64, frame: Option<usize>) -> Result<(), Error> {
+    fn validate_dt(dt: f64, frame: Option<usize>) -> Result<(), Error> {
         check_dt(dt, frame)?;
-        if !matches!(self.residual, Residual::V1) && dt > MAX_DT {
+        if dt > MAX_DT {
             return Err(Error::InvalidStep {
                 frame,
                 reason: "experimental dt must be at most 0.1 s",
             });
         }
         Ok(())
-    }
-
-    fn validate_input(&self, d: &[f64; 9], arm: f64, frame: Option<usize>) -> Result<(), Error> {
-        if matches!(self.residual, Residual::V1) {
-            check_input(d, arm, frame)
-        } else {
-            check_bounded_input(d, arm, frame)
-        }
     }
 
     fn advance(&mut self, dt: f64, d: [f64; 9], arm: f64) -> Points {
@@ -153,12 +145,41 @@ impl BiomechanicsV2 {
         }
     }
 
+    fn advance_checked(
+        &mut self,
+        dt: f64,
+        d: [f64; 9],
+        arm: f64,
+        frame: Option<usize>,
+    ) -> Result<Points, Error> {
+        let points = self.advance(dt, d, arm);
+        let relaxed_is_finite = match &self.residual {
+            Residual::Maxwell(branch) => branch.relaxed.iter().all(|x| x.is_finite()),
+            _ => true,
+        };
+        if points.is_finite() && self.inner.motion_is_finite() && relaxed_is_finite {
+            Ok(points)
+        } else {
+            Err(Error::InvalidStep {
+                frame,
+                reason: "experimental advance produced non-finite values",
+            })
+        }
+    }
+
     /// Apply a step in the thorax frame. Returns displacements from standing, in metres.
+    /// In experimental modes a failed step leaves the previous state intact.
     pub fn step(&mut self, dt: f64, drive: &Drive, arm: f64) -> Result<Points, Error> {
+        if matches!(self.residual, Residual::V1) {
+            return self.inner.step(dt, drive, arm);
+        }
         let d = flatten(drive);
-        self.validate_dt(dt, None)?;
-        self.validate_input(&d, arm, None)?;
-        Ok(self.advance(dt, d, arm))
+        Self::validate_dt(dt, None)?;
+        check_bounded_input(&d, arm, None)?;
+        let mut next = self.clone();
+        let points = next.advance_checked(dt, d, arm, None)?;
+        *self = next;
+        Ok(points)
     }
 
     /// Step each frame and continue the previous motion. Reports the first invalid frame
@@ -170,14 +191,22 @@ impl BiomechanicsV2 {
         arms: &[f64],
         out: &mut [Points],
     ) -> Result<(), Error> {
+        if matches!(self.residual, Residual::V1) {
+            return self.inner.run(dt, drives, arms, out);
+        }
+        let mut next = self.clone();
         validate_run_with(
             dt,
             drives,
             arms,
             out.len(),
-            |dt, frame| self.validate_dt(dt, frame),
-            |d, arm, frame| self.validate_input(d, arm, frame),
+            Self::validate_dt,
+            |d, arm, frame| {
+                check_bounded_input(d, arm, frame)?;
+                next.advance_checked(dt, *d, arm, frame).map(|_| ())
+            },
         )?;
+        // Replay from the original state so an error never writes to the output buffer.
         for ((drive, &arm), output) in drives.iter().zip(arms).zip(out) {
             *output = self.advance(dt, flatten(drive), arm);
         }

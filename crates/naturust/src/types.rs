@@ -195,6 +195,10 @@ impl Drive {
 pub struct Points([[f64; 3]; 19]);
 
 impl Points {
+    pub(crate) fn is_finite(&self) -> bool {
+        self.as_array().iter().flatten().all(|x| x.is_finite())
+    }
+
     pub fn as_array(&self) -> &[[f64; 3]; 19] {
         &self.0
     }

@@ -57,6 +57,8 @@ Both candidates failed the numeric threshold. The shared-geometry archive also f
 
 The reference mode matched V1 exactly for both sides of all 36 anchors in the Rust test. The two experimental modes stayed at zero for an 8 s rest, produced finite bounded displacements during a 180 s mixed linear and angular drive, and settled below 1 µm within the subsequent 10 s at rest in the 400 mL bra test. Rust tests cover reset, invalid inputs leaving both state and output untouched, and no heap allocations during `step` or `run` for either experimental mode.
 
+At sustained extreme rotation, simultaneous 40 rad/s angular velocity and 1,000 rad/s² angular acceleration on each axis can drive the experimental model outside its numerical range even though each component is within the input limits. Both experimental modes reject a step that produces non-finite state or positions. A failed step preserves its prior state. Batch calls simulate once on a copy to find the first failure without changing the state or output, then replay successful batches to write the output without allocating. This costs an extra integration pass for successful experimental batches. Use `reset` to resume from standing if continued inputs fail from the preserved state.
+
 Across the six 400 mL unsupported synthetic fixtures, the largest 3D RMSE with each mode's 240 Hz trajectory as its reference decreased as the sampling rate increased. Synthetic stop fixtures also report settling time and residual displacement ratios per point.
 
 | Mode | 30 Hz | 60 Hz | 120 Hz |
@@ -69,8 +71,8 @@ Release timings below are a local single-thread measurement on an Apple M2 with 
 
 | Anchor | V1 | No history | Maxwell |
 |---|---:|---:|---:|
-| 400 mL bra | 3.621 (3.618–3.645) | 1.822 (1.819–1.832) | 2.052 (2.051–2.061) |
-| 743.54 mL unsupported | 3.053 (2.953–3.150) | 1.845 (1.834–1.908) | 2.086 (2.049–2.117) |
+| 400 mL bra | 3.615 (3.612–3.672) | 1.996 (1.995–2.005) | 2.230 (2.229–2.315) |
+| 743.54 mL unsupported | 2.916 (2.915–2.918) | 1.953 (1.951–1.953) | 2.185 (2.183–2.190) |
 
 ## Reproduce
 
