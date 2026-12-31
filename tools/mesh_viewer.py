@@ -247,11 +247,11 @@ def compare(args):
         print("mesh_viewer.py: --compare requires the current NatuRust Python bindings", file=sys.stderr)
         return 2
     if __package__:
-        from .mesh_compare import SCENARIOS, page as comparison_page
+        from .mesh_compare import DEFAULT_SCENARIOS, SCENARIOS, page as comparison_page
     else:
-        from mesh_compare import SCENARIOS, page as comparison_page
+        from mesh_compare import DEFAULT_SCENARIOS, SCENARIOS, page as comparison_page
 
-    scenarios = tuple(dict.fromkeys(args.scenario or SCENARIOS))
+    scenarios = tuple(dict.fromkeys(args.scenario or DEFAULT_SCENARIOS))
     if any(name not in SCENARIOS for name in scenarios):
         print(f"mesh_viewer.py: --scenario must be one of {', '.join(SCENARIOS)}", file=sys.stderr)
         return 2

@@ -166,8 +166,8 @@ trajectory sampled near 240 Hz with deterministic jitter and a 10 Hz
 offline cutoff. Archived inputs already contain chest drives. Their
 comparison offers Gaussian and constrained geometry.
 
-Both panels use the same open technical grid with an added attachment strip.
-The constrained mode pins that strip. The collision proxies pass through
+Both panels use the same open technical grid with an added 35 mm attachment
+strip. The constrained mode pins the outer row. The collision proxies pass through
 the chest-coordinate origin. The left plane keeps `Z + 0.20 X ≥ 0`.
 The right plane keeps `Z - 0.20 X ≥ 0`. The slope came from the fitted running drive
 across 36 volume and support configurations and both sides. The required
@@ -189,8 +189,23 @@ planes reduced requested-landmark conflicts from 1,153 to zero and
 plane-related holds from 1,161 to zero. The corrected plane still led to
 2,852 holds, compared with 2,855 with the prior plane. The remaining holds
 were excessive edge strain (1,718), inversion or degeneracy (1,122),
-and self-intersection (12). These counts assign each hold to its first
-failed check.
+and self-intersection (12) with the former 20 mm strip. These counts assign
+each hold to its first failed check.
+
+At 35 mm, the same sequence holds 1,028 of 5,800 side-frames (17.7%).
+The separate fitted running wave holds 1,466 of 6,400 (22.9%), down from
+2,656 (41.5%). Export it with `--scenario run-fitted`. The longest hold in
+the held-out run is 11 displayed frames. The fitted waveform informs the
+attachment choice. The archived unseen waveform was also inspected while
+comparing widths and remains a V1 holdout.
+
+The viewer reports impossible pin separation before interpreting mesh
+rejections. If the distance between two prescribed vertices exceeds 1.5
+times the shortest rest path between them, some edge must expand beyond
+the 50% limit. This is a necessary condition for acceptance. The original
+vertices, normal, collision and self-intersection checks still decide
+whether to display the mesh. At 35 mm, 208 held-out running side-frames
+violate the pin bound, down from 2,049 at 20 mm.
 
 Archived FEM overlay applies to the 400 mL unsupported left specimen.
 Only cases labeled `ok` produce a reference overlay and RMSE. The viewer
@@ -216,8 +231,9 @@ comparison crowd. Every displayed person still draws in both panels.
 
 Use `--profile` on a comparison export for Rust model run time, mesh
 construction and per-frame mapping time, map storage, and total output.
-The profile also counts displayed side-frames with landmark/proxy conflicts
-and mesh holds by reason. Generation time includes input processing and packing.
+The profile counts displayed side-frames with landmark/proxy conflicts,
+pin-strain conflicts and mesh holds by reason. It also reports each sequence's
+longest hold. Generation time includes input processing and packing.
 Run the separate offline benchmark to record export wall time and browser
 draw for 1 and 100 people.
 

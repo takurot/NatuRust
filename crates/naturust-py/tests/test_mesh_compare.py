@@ -116,7 +116,22 @@ def test_archived_crowd_landmarks_fit_the_thorax_proxy(tmp_path):
     _, data = payloads(output)
     assert data["collision_planes"] == [[0.2, 0, 1, 0], [-0.2, 0, 1, 0]]
     case = data["scenarios"]["run-unseen"]["variants"]["mesh"]
-    assert sum(case["rejections"]) > 0
+    holds = sum(case["rejections"])
+    assert 0 < holds <= 1160
+    conflicts = case["pin_strain_conflicts"]
+    assert sum(conflicts) == 208
+    assert all(impossible <= held for impossible, held in zip(conflicts, case["rejections"]))
+    assert profile["pin_strain_conflict_side_frames"]["run-unseen"]["mesh"] == sum(conflicts)
+    assert profile["max_consecutive_held_frames"]["run-unseen"]["mesh"] <= 11
+
+
+def test_pin_strain_bound_uses_edge_paths():
+    from tools.mesh_constraints import pin_strain_bounds
+
+    vertices = np.array([[0, 0, 0], [.01, 0, 0], [.01, .01, 0]])
+    bounds = pin_strain_bounds(vertices, np.array([[0, 1], [1, 2]]), np.array([2]),
+                               np.array([0]), max_strain=.5)
+    assert bounds.conflicts(np.array([[[.025, 0, 0]], [[.031, 0, 0]]])).tolist() == [0, 1]
 
 
 @pytest.mark.parametrize("side, sign", [("L", 1), ("R", -1)])

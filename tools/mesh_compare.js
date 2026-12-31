@@ -230,6 +230,8 @@ function readout(variant, frame, people) {
   for (const [i, side] of ["L", "R"].entries()) {
     const count = variant.first_landmark_proxy_conflicts[frame][i];
     if (count) result.push(`${side} ${count} ${count === 1 ? "landmark" : "landmarks"} beyond chest proxy`);
+    const pinConflicts = variant.first_pin_strain_conflicts[frame][i];
+    if (pinConflicts) result.push(`${side} pinned targets exceed the edge-strain bound`);
   }
   const percent = (key, label) => {
     if (Number.isFinite(diagnostic[key])) result.push(label + " " + (100 * diagnostic[key]).toFixed(1) + "%");
@@ -248,6 +250,8 @@ function readout(variant, frame, people) {
   if (variant.rejections[frame] && people > 1) result.push(variant.rejections[frame] + " rejected sides in exported crowd");
   if (variant.landmark_proxy_conflicts[frame] && people > 1)
     result.push(variant.landmark_proxy_conflicts[frame] + " sides with landmarks beyond proxy in exported crowd");
+  if (variant.pin_strain_conflicts[frame] && people > 1)
+    result.push(variant.pin_strain_conflicts[frame] + " sides with incompatible pins in exported crowd");
   return result.join(" · ") || "Diagnostics unavailable";
 }
 
