@@ -8,6 +8,7 @@ mod drive;
 mod model;
 mod motion;
 mod vertex_map;
+mod vertex_map_advanced;
 
 create_exception!(
     naturust,
@@ -41,6 +42,11 @@ fn _naturust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<model::SwayModel>()?;
     m.add_class::<motion::CausalDriveFilter>()?;
     m.add_class::<vertex_map::VertexMap>()?;
+    m.add_class::<vertex_map_advanced::VertexMapAdvanced>()?;
+    m.add(
+        "MeshFrameError",
+        m.py().get_type::<vertex_map_advanced::MeshFrameError>(),
+    )?;
     m.add_function(wrap_pyfunction!(drive::arm_swing, m)?)?;
     m.add_function(wrap_pyfunction!(drive::drive_from_poses, m)?)?;
     m.add_function(wrap_pyfunction!(motion::drive_from_timed_poses, m)?)?;

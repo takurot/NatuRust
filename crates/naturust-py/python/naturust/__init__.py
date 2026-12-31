@@ -1,6 +1,7 @@
 """NatuRust: the NatuPy breast sway model for adult 3D characters, computed in Rust."""
 from ._naturust import (
-    CausalDriveFilter, NotAdultError, SwayModel, VertexMap, arm_swing, drive_from_poses, drive_from_timed_poses,
+    CausalDriveFilter, MeshFrameError, NotAdultError, SwayModel, VertexMap, VertexMapAdvanced,
+    arm_swing, drive_from_poses, drive_from_timed_poses,
 )
 
 GRAVITY = 9.80665
@@ -16,4 +17,4 @@ DAMPING_RANGE = (0.25, 1.0)
 __version__ = "0.1.0"
 __all__ = ["AT_REST", "CONDITIONS", "DAMPING_RANGE", "GRAVITY", "MAX_VOLUME_ML", "POINTS", "SOFTNESS_RANGE", "VOLUMES_ML",
            "NotAdultError", "SwayModel", "arm_swing", "drive_from_poses", "VertexMap",
-           "drive_from_timed_poses", "CausalDriveFilter"]
+           "drive_from_timed_poses", "CausalDriveFilter", "VertexMapAdvanced", "MeshFrameError"]

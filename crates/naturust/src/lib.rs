@@ -12,6 +12,7 @@ mod readout;
 mod readout400;
 mod types;
 mod vertex_map;
+mod vertex_map_advanced;
 
 pub use drive::{arm_swing, drive_from_poses};
 pub use error::Error;
@@ -22,3 +23,7 @@ pub use types::{
     SOFTNESS_RANGE, VOLUMES_ML,
 };
 pub use vertex_map::{VertexMap, VertexMapOptions};
+pub use vertex_map_advanced::{
+    AdvancedMeshFrame, AdvancedMeshOptions, MeshDiagnostics, MeshFrameViolation, MeshMapError,
+    VertexMapAdvanced,
+};

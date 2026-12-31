@@ -1,10 +1,11 @@
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, SupportsFloat, SupportsIndex, Union, final
+from typing import Any, SupportsFloat, SupportsIndex, TypedDict, Union, final
 
 import numpy as np
 import numpy.typing as npt
 
-__all__ = ["CausalDriveFilter", "NotAdultError", "SwayModel", "VertexMap", "arm_swing", "drive_from_poses", "drive_from_timed_poses"]
+__all__ = ["CausalDriveFilter", "MeshFrameError", "NotAdultError", "SwayModel", "VertexMap",
+           "VertexMapAdvanced", "arm_swing", "drive_from_poses", "drive_from_timed_poses"]
 
 _Vector = tuple[float, float, float]
 _Float = Union[SupportsFloat, SupportsIndex, str, bytes]
@@ -102,3 +103,32 @@ def drive_from_timed_poses(
     max_speed_m_s: float = 20.0,
     max_angular_speed_rad_s: float = 40.0,
 ) -> tuple[list[float], list[list[float]]]: ...
+
+class _MeshDiagnostics(TypedDict):
+    max_edge_strain: float | None
+    volume_error: float | None
+    inverted_triangles: int
+    penetrating_vertices: int
+    self_intersections: int | None
+
+class MeshFrameError(ValueError):
+    diagnostics: _MeshDiagnostics | None
+
+@final
+class VertexMapAdvanced:
+    def __new__(
+        cls,
+        vertices: npt.ArrayLike,
+        triangles: npt.ArrayLike,
+        fixed: npt.ArrayLike,
+        landmarks: npt.ArrayLike,
+        *,
+        max_edge_strain: float = 0.5,
+        collision_plane: npt.ArrayLike | None = None,
+    ) -> VertexMapAdvanced: ...
+    def __len__(self) -> int: ...
+    @property
+    def storage_bytes(self) -> int: ...
+    def apply(
+        self, displacement: _Displacement
+    ) -> tuple[np.ndarray[Any, np.dtype[np.float64]], np.ndarray[Any, np.dtype[np.float64]], _MeshDiagnostics]: ...
