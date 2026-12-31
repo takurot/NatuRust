@@ -48,6 +48,18 @@ def test_phase_is_signed_and_uses_the_declared_drive_period():
     assert no_period["candidate"]["phase_lag_rad"] == [None] * 3
 
 
+def test_phase_uses_the_driver_harmonic_that_dominates_the_axis():
+    t = np.arange(120) / 120
+    wave = np.sin(4 * np.pi * t)
+    driver = np.stack([0 * t, wave, 0 * t], axis=-1)
+    reference = trajectory(0.01 * wave, 1)
+    late = trajectory(0.01 * np.sin(4 * np.pi * (t - 0.0625)), 1)
+    metrics = compare_trajectories(t, late, reference, period_s=1, driver_mps2=driver)
+    assert metrics["phase_driver_hz"] == [None, 2.0, None]
+    assert metrics["points"]["N3"]["candidate"]["phase_lag_rad"][1] == pytest.approx(np.pi / 4)
+    assert metrics["points"]["N3"]["reference"]["phase_lag_rad"][1] == pytest.approx(0.0)
+
+
 def test_same_derivative_convention_exposes_velocity_and_acceleration_errors():
     t = np.linspace(0, 1, 51) ** 1.2
     reference = trajectory(t**2, 1)
@@ -119,6 +131,8 @@ def test_archive_roles_and_good_unseen_run_reproduction():
         assert case_id in report["fem"]["primary_case_ids"]
         metrics = rows[case_id]["metrics"]
         tip = metrics["points"]["N3"]
+        assert metrics["phase_driver_hz"][1] == pytest.approx(3)
+        assert all(tip[k]["phase_lag_rad"][1] is not None for k in ("candidate", "reference"))
         values = [tip[k]["peak_to_peak_m"][1] for k in ("reference", "candidate")]
         assert 1000 * np.array([*values, metrics["rmse_m"]]) == pytest.approx(targets, abs=0.00051)
     assert all(rows[case_id]["quality"] == "ok" for case_id in report["fem"]["primary_case_ids"])

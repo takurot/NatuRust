@@ -81,16 +81,21 @@ drive is the model's specific-force convention, gravity minus acceleration.
 | Case RMSE | Square root of the mean squared displacement error over frames, points and axes. |
 | Peak-to-peak range and time | Maximum minus minimum per axis, and time of the largest signed displacement. A tie within 1 pm uses the first frame. |
 | Relative range error | Absolute peak-to-peak difference divided by the reference range for motions spanning a complete declared period. |
-| Phase lag | Fit a constant and the sine and cosine at the declared fundamental to both the point axis and same-axis specific force. Subtract point phase from input phase and wrap to `[-π, π)`. Positive values indicate lag. |
+| Phase lag | Fit a constant and the sine and cosine at the dominant eligible same-axis drive harmonic to both trajectories and the drive. Subtract point phase from input phase and wrap to `[-π, π)`. Positive values indicate lag. |
 | Velocity and acceleration | Apply the same three-point derivatives on the shared time grid, with second-order one-sided ends and no smoothing. Differentiate once for velocity and twice for acceleration. Report each trajectory's peak absolute component and axis RMSE. |
 | Stop response per point | Compute the largest displacement norm after the declared stop. Settling is the time from stop to the first sample after the last exit from the band. The band is 5% of the post-stop peak with a floor of 0.1 mm around standing. The remaining observation must cover 0.25 s. Report the final 0.25 s RMS norm as a fraction of the peak to show residual motion. |
 
 A JSON `null` means unavailable. Peak time and relative range require at
 least 0.1 mm peak-to-peak motion on the relevant axes. Phase requires a
-declared period, at least one cycle of samples at the declared frequency,
-a displacement harmonic of at least 0.1 mm peak-to-peak, and a specific-force
-harmonic of at least 1 μm/s² peak-to-peak. The first harmonic must explain
-at least half of the variance in both traces. Dance has no declared period.
+declared period and at least one cycle of samples. Consider the first four
+harmonics below half the inverse of the largest sample gap. Select the
+harmonic that explains the most variance in the drive, preferring the lower
+frequency on a tie. The selected frequency per axis is in `phase_driver_hz`.
+It must explain at least half of the variance in each trace whose phase is
+reported. Require a displacement harmonic of at least 0.1 mm peak-to-peak
+and a drive harmonic of at least 1 μm/s² peak-to-peak. The unseen running
+sequence has a dominant 3 Hz vertical input and a 1.5 Hz stride frequency.
+Dance has no declared period.
 The archive has no controlled stopping input, so it has no stop score.
 
 ## Checks and limits

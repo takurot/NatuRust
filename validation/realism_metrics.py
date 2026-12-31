@@ -8,6 +8,8 @@ from .validate import POINTS
 
 DISPLACEMENT_FLOOR_M = 0.0001
 DRIVER_FLOOR_MPS2 = 1e-6
+PHASE_HARMONICS = 4
+PHASE_MIN_EXPLAINED = 0.5
 SETTLING_FRACTION = 0.05
 STOP_TAIL_S = 0.25
 
@@ -20,30 +22,50 @@ def _samples(data, shape, name):
 
 
 def _harmonic_phase(design, values, floor):
-    """Fit a constant and the declared first harmonic, separately for each signal."""
+    """Fit a constant and one harmonic, separately for each signal."""
     coefficients, _, rank, _ = np.linalg.lstsq(design, values, rcond=None)
     centered = values - values.mean(axis=0)
     energy = np.sum(centered * centered, axis=0)
     residual = design @ coefficients - values
     unexplained = np.sum(residual * residual, axis=0)
     amplitude = 2 * np.hypot(coefficients[1], coefficients[2])
-    usable = (rank == 3) & (amplitude >= floor) & (energy > 0) & (unexplained <= 0.5 * energy)
-    return np.arctan2(coefficients[2], coefficients[1]), usable
+    usable = (rank == 3) & (amplitude >= floor) & (energy > 0)
+    residual_fraction = np.full_like(energy, np.inf)
+    np.divide(unexplained, energy, out=residual_fraction, where=usable)
+    return np.arctan2(coefficients[2], coefficients[1]), 1 - residual_fraction
 
 
-def _phase_lags(t, period, displacement, driver):
-    shape = (len(POINTS), 3)
+def _phase_bases(t, period, driver):
+    bases = [None] * 3
     if driver is None or period is None:
-        return np.full(shape, np.nan)
-    angle = 2 * np.pi * (t - t[0]) / period
-    design = np.column_stack((np.ones_like(angle), np.sin(angle), np.cos(angle)))
-    point_phase, point_valid = _harmonic_phase(design, displacement.reshape(len(t), -1), DISPLACEMENT_FLOOR_M)
-    drive_phase, drive_valid = _harmonic_phase(design, driver, DRIVER_FLOOR_MPS2)
-    lag = drive_phase - point_phase.reshape(shape)
-    lag = (lag + np.pi) % (2 * np.pi) - np.pi
-    # Use a single representation for half-cycle lag despite floating-point roundoff.
-    lag[np.isclose(lag, np.pi, rtol=0, atol=1e-12)] = -np.pi
-    return np.where(point_valid.reshape(shape) & drive_valid, lag, np.nan)
+        return bases
+    best = np.full(3, PHASE_MIN_EXPLAINED)
+    nyquist = 0.5 / np.diff(t).max()
+    for harmonic in range(PHASE_HARMONICS, 0, -1):
+        frequency = harmonic / period
+        if frequency >= nyquist:
+            continue
+        angle = 2 * np.pi * (t - t[0]) * frequency
+        design = np.column_stack((np.ones_like(angle), np.sin(angle), np.cos(angle)))
+        phase, explained = _harmonic_phase(design, driver, DRIVER_FLOOR_MPS2)
+        for axis in np.flatnonzero(explained >= best):
+            bases[axis] = (frequency, design, phase[axis])
+            best[axis] = explained[axis]
+    return bases
+
+
+def _phase_lags(displacement, bases):
+    phases = np.full((len(POINTS), 3), np.nan)
+    for axis, basis in enumerate(bases):
+        if basis is None:
+            continue
+        _, design, drive_phase = basis
+        point_phase, explained = _harmonic_phase(design, displacement[:, :, axis], DISPLACEMENT_FLOOR_M)
+        lag = (drive_phase - point_phase + np.pi) % (2 * np.pi) - np.pi
+        # Keep one representation for half-cycle lag despite floating-point roundoff.
+        lag[np.isclose(lag, np.pi, rtol=0, atol=1e-12)] = -np.pi
+        phases[:, axis] = np.where(explained >= PHASE_MIN_EXPLAINED, lag, np.nan)
+    return phases
 
 
 def _stop_metrics(t, displacement, stop):
@@ -77,12 +99,12 @@ def _optional(values):
     return [float(x) if math.isfinite(x) else None for x in values]
 
 
-def _trajectory_stats(t, values, velocity, acceleration, driver, period, stop):
+def _trajectory_stats(t, values, velocity, acceleration, phase_bases, stop):
     ranges = np.ptp(values, axis=0)
     maxima = values.max(axis=0)
     first_max = np.argmax(values >= maxima - 1e-12, axis=0)
     peaks = np.where(ranges >= DISPLACEMENT_FLOOR_M, t[first_max], np.nan)
-    phases = _phase_lags(t, period, values, driver)
+    phases = _phase_lags(values, phase_bases)
     speed = np.max(np.abs(velocity), axis=0)
     accel = np.max(np.abs(acceleration), axis=0)
     decay = _stop_metrics(t, values, stop)
@@ -126,8 +148,9 @@ def compare_trajectories(timestamps_s, candidate_m, reference_m, *, driver_mps2=
 def _compare(t, candidate, reference, driver, period, stop):
     dc, dr = (np.gradient(values, t, axis=0, edge_order=2) for values in (candidate, reference))
     ac, ar = (np.gradient(values, t, axis=0, edge_order=2) for values in (dc, dr))
-    c_range, c_stats = _trajectory_stats(t, candidate, dc, ac, driver, period, stop)
-    r_range, r_stats = _trajectory_stats(t, reference, dr, ar, driver, period, stop)
+    phase_bases = _phase_bases(t, period, driver)
+    c_range, c_stats = _trajectory_stats(t, candidate, dc, ac, phase_bases, stop)
+    r_range, r_stats = _trajectory_stats(t, reference, dr, ar, phase_bases, stop)
     relative = np.full_like(c_range, np.nan)
     if period is not None:
         substantial = (c_range >= DISPLACEMENT_FLOOR_M) & (r_range >= DISPLACEMENT_FLOOR_M)
@@ -139,6 +162,7 @@ def _compare(t, candidate, reference, driver, period, stop):
     acceleration_rmse = _rms(ac - ar, axis=0)
     return {
         "rmse_m": float(_rms(error)),
+        "phase_driver_hz": [basis[0] if basis is not None else None for basis in phase_bases],
         "points": {
             point: {
                 "axis_rmse_m": axis_rmse[i].tolist(),
