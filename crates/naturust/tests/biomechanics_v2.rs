@@ -147,6 +147,11 @@ fn invalid_configuration_and_batches_do_not_advance_the_model() {
     let error = a.run(DT, &input, &[0.2; 2], &mut out).unwrap_err();
     assert!(matches!(error, Error::InvalidStep { frame: Some(1), .. }));
     assert_eq!(out, saved);
+    let error = a
+        .run(DT, &[input[1], input[0]], &[0.2, f64::NAN], &mut out)
+        .unwrap_err();
+    assert!(matches!(error, Error::InvalidStep { frame: Some(0), .. }));
+    assert_eq!(out, saved);
     assert!(a.step(1.1, &input[0], 0.2).is_err());
     assert_eq!(a.step(DT, &input[0], 0.2), b.step(DT, &input[0], 0.2));
 }

@@ -1,6 +1,6 @@
 //! Experimental five-coordinate biomechanics with a selectable residual.
 use crate::dynamics::{DissipationBranch, DOF};
-use crate::model::{check_dt, check_input, flatten, validate_run};
+use crate::model::{check_dt, check_input, flatten, validate_run_with};
 use crate::{Condition, Drive, Error, Options, Points, Side, SwayModel, Volume};
 
 /// Version of the experimental coefficient and residual contract.
@@ -130,7 +130,8 @@ impl BiomechanicsV2 {
         })
     }
 
-    fn check_experimental_dt(&self, dt: f64, frame: Option<usize>) -> Result<(), Error> {
+    fn validate_dt(&self, dt: f64, frame: Option<usize>) -> Result<(), Error> {
+        check_dt(dt, frame)?;
         if !matches!(self.residual, Residual::V1) && dt > MAX_DT {
             return Err(Error::InvalidStep {
                 frame,
@@ -140,7 +141,8 @@ impl BiomechanicsV2 {
         Ok(())
     }
 
-    fn check_experimental_drive(&self, d: &[f64; 9], frame: Option<usize>) -> Result<(), Error> {
+    fn validate_input(&self, d: &[f64; 9], arm: f64, frame: Option<usize>) -> Result<(), Error> {
+        check_input(d, arm, frame)?;
         if !matches!(self.residual, Residual::V1)
             && d.iter()
                 .zip(DRIVE_LIMITS)
@@ -165,14 +167,13 @@ impl BiomechanicsV2 {
     /// Apply a step in the thorax frame. Returns displacements from standing, in metres.
     pub fn step(&mut self, dt: f64, drive: &Drive, arm: f64) -> Result<Points, Error> {
         let d = flatten(drive);
-        check_dt(dt, None)?;
-        self.check_experimental_dt(dt, None)?;
-        check_input(&d, arm, None)?;
-        self.check_experimental_drive(&d, None)?;
+        self.validate_dt(dt, None)?;
+        self.validate_input(&d, arm, None)?;
         Ok(self.advance(dt, d, arm))
     }
 
-    /// Step each frame and continue the previous motion. Invalid input leaves state and output unchanged.
+    /// Step each frame and continue the previous motion. Reports the first invalid frame
+    /// and leaves state and output unchanged on an error.
     pub fn run(
         &mut self,
         dt: f64,
@@ -180,11 +181,14 @@ impl BiomechanicsV2 {
         arms: &[f64],
         out: &mut [Points],
     ) -> Result<(), Error> {
-        validate_run(dt, drives, arms, out.len())?;
-        self.check_experimental_dt(dt, (!drives.is_empty()).then_some(0))?;
-        for (i, drive) in drives.iter().enumerate() {
-            self.check_experimental_drive(&flatten(drive), Some(i))?;
-        }
+        validate_run_with(
+            dt,
+            drives,
+            arms,
+            out.len(),
+            |dt, frame| self.validate_dt(dt, frame),
+            |d, arm, frame| self.validate_input(d, arm, frame),
+        )?;
         for ((drive, &arm), output) in drives.iter().zip(arms).zip(out) {
             *output = self.advance(dt, flatten(drive), arm);
         }
@@ -227,5 +231,35 @@ impl BiomechanicsV2 {
 
     pub fn damping(&self) -> f64 {
         self.inner.damping()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_strain_relaxes_and_the_added_tangent_is_nonnegative() {
+        let mut branch = Maxwell {
+            relaxation_seconds: 0.04,
+            stiffness_fraction: 0.25,
+            relaxed: [0.0; DOF],
+        };
+        let q = [0.1, -0.2, 0.3, -0.4, 0.5];
+        let stiffness =
+            std::array::from_fn(|i| std::array::from_fn(|j| if i == j { 40.0 } else { 0.0 }));
+        let h = branch.relaxation_seconds * std::f64::consts::LN_2 / 16.0;
+        let mut force = [0.0; DOF];
+        let mut system = [[0.0; DOF]; DOF];
+        for _ in 0..16 {
+            force = [0.0; DOF];
+            system = [[0.0; DOF]; DOF];
+            branch.accumulate(h, &q, &stiffness, &mut force, &mut system);
+        }
+        for i in 0..DOF {
+            assert!((branch.relaxed[i] - q[i] / 2.0).abs() < 1e-12);
+            assert!((force[i] + 5.0 * q[i]).abs() < 1e-12);
+            assert!(system[i][i] > 0.0);
+        }
     }
 }

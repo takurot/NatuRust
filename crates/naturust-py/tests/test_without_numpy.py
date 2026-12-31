@@ -25,6 +25,9 @@ def fails(call):
 assert fails(lambda: m.run(1 / 60, [naturust.AT_REST])), "run"
 assert fails(lambda: m.run(1 / 60, [])), "run of no frames"
 assert fails(lambda: naturust.VertexMap([(0.0, 0.0, 0.0)], (0.0, 0.0, 0.0), m.rest)), "VertexMap"
+v2 = naturust.BiomechanicsV2(400, "none", adult=True)
+assert v2.positions(v2.step(1 / 60, naturust.AT_REST)) == v2.rest
+assert fails(lambda: v2.run(1 / 60, [naturust.AT_REST])), "BiomechanicsV2.run"
 print("ok")
 """
 

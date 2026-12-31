@@ -91,6 +91,17 @@ pub(crate) fn validate_run(
     arms: &[f64],
     out_len: usize,
 ) -> Result<(), Error> {
+    validate_run_with(dt, drives, arms, out_len, check_dt, check_input)
+}
+
+pub(crate) fn validate_run_with(
+    dt: f64,
+    drives: &[Drive],
+    arms: &[f64],
+    out_len: usize,
+    check_dt: impl FnOnce(f64, Option<usize>) -> Result<(), Error>,
+    check_input: impl Fn(&[f64; 9], f64, Option<usize>) -> Result<(), Error>,
+) -> Result<(), Error> {
     for actual in [arms.len(), out_len] {
         if actual != drives.len() {
             return Err(Error::LengthMismatch {
