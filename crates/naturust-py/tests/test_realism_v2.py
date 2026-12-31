@@ -23,6 +23,15 @@ def test_gate_requires_population_eligibility_and_reports_per_case_failures():
     assert good["passes"]
 
 
+def test_gate_accepts_exact_mean_improvement_and_regression_limits():
+    gate = compare_gate({"a": 1.0}, {"a": 0.8}, independent=True, phase_failures=[])
+    assert gate["passes"]
+
+    gate = compare_gate({"a": 2.0, "b": 1.0}, {"a": 1.0, "b": 1.1},
+                        independent=True, phase_failures=[])
+    assert gate["passes"]
+
+
 def test_case_scores_three_dimensional_errors_and_equal_phase():
     case = synthetic_cases(60)["sine"]
     time = case.scored_timestamps_s
@@ -35,6 +44,11 @@ def test_case_scores_three_dimensional_errors_and_equal_phase():
     assert score["phase_error_cycles_max"] == pytest.approx(0.0, abs=1e-12)
     assert score["points"]["N3"]["candidate"]["peak_to_peak_m"][1] == pytest.approx(0.002, rel=0.01)
     json.dumps(score, allow_nan=False)
+    assert score["phase_axes_measured"] == score["phase_reference_axes"] == 19
+    flat = assess_case(case, np.zeros_like(reference), reference)
+    assert flat["phase_error_cycles_max"] is None
+    assert flat["phase_axes_measured"] == 0
+    assert flat["phase_reference_axes"] == 19
 
 
 def test_coefficient_audit_covers_all_legacy_dynamics():

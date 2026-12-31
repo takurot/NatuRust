@@ -67,10 +67,14 @@ def assess_case(case, candidate, reference):
         period_s=case.period_s, stop_s=case.stop_s,
     )
     phase_error = []
+    phase_reference_axes = 0
     for point in metrics["points"].values():
         for c, r, frequency in zip(point["candidate"]["phase_lag_rad"], point["reference"]["phase_lag_rad"],
                                    metrics["phase_driver_hz"]):
-            if c is not None and r is not None and frequency is not None:
+            if r is None or frequency is None:
+                continue
+            phase_reference_axes += 1
+            if c is not None:
                 cycles = abs(math.remainder(c - r, math.tau)) / (math.tau * frequency * case.period_s)
                 phase_error.append(cycles)
     error = np.asarray(candidate) - np.asarray(reference)
@@ -79,6 +83,7 @@ def assess_case(case, candidate, reference):
         "axis_rmse_m": np.sqrt(np.mean(error ** 2, axis=(0, 1))).tolist(),
         "phase_error_cycles_max": max(phase_error, default=None),
         "phase_axes_measured": len(phase_error),
+        "phase_reference_axes": phase_reference_axes,
         "phase_driver_hz": metrics["phase_driver_hz"],
         "points": metrics["points"],
     }
@@ -88,14 +93,14 @@ def compare_gate(baseline, candidate, *, independent, phase_failures):
     """Apply the archive gate without certifying shared-geometry archive data as independent."""
     if not baseline or baseline.keys() != candidate.keys():
         raise ValueError("Gate operands must have identical, nonempty case IDs.")
-    average = sum(baseline.values()) / len(baseline)
-    if average <= 0:
+    baseline_total = sum(baseline.values())
+    if baseline_total <= 0:
         raise ValueError("The baseline mean error must be positive.")
-    relative = (sum(candidate.values()) / len(candidate)) / average - 1
+    ratio = sum(candidate.values()) / baseline_total
     regressions = [key for key in baseline if candidate[key] > 1.10 * baseline[key]]
-    numeric = relative <= -0.20 and not regressions and not phase_failures
+    numeric = ratio <= 0.80 and not regressions and not phase_failures
     return {
-        "mean_relative_change": relative,
+        "mean_relative_change": ratio - 1,
         "case_rmse_failures": regressions,
         "case_phase_failures": phase_failures,
         "meets_numeric_gate": numeric,

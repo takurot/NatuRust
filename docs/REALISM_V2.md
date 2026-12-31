@@ -44,7 +44,7 @@ Each case uses the original drives, warm-up and scoring interval. The score is t
 | Validation | 11 | 1.0900 mm | 1.1414 mm (+4.71%) | 1.4162 mm (+29.92%) |
 | Test | 25 | 1.4610 mm | 1.4644 mm (+0.23%) | 1.9043 mm (+30.34%) |
 
-The test threshold requires at least 20% lower mean RMSE, at most 10% regression in any case, and measured phase errors within 0.1 cycle. Phase is the wrapped lag difference of each observable point-axis divided by the declared motion period. Four test cases had measurable periodic phase. The JSON includes each case and its source SHA-256, per-axis amplitude, velocity, acceleration and phase with unavailable phase marked `null`.
+The test threshold requires at least 20% lower mean RMSE, at most 10% regression in any case, and measured phase errors within 0.1 cycle. Phase is the wrapped lag difference of each observable point-axis divided by the declared motion period. Four test cases had measurable periodic phase. The JSON includes each case and its source SHA-256, per-axis amplitude, velocity, acceleration and phase with unavailable phase marked `null`. Each case gives the number of reference phase axes and the number of axes measurable in both trajectories.
 
 | Test candidate | Cases with >10% error increase | Largest case error increase | Cases >0.1 cycle | Largest measured phase error |
 |---|---:|---|---:|---:|
