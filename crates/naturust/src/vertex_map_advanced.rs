@@ -13,6 +13,7 @@ use topology::{Edge, Topology};
 const LANDMARK_COUNT: usize = Point::ALL.len();
 const VOLUME_LIMIT: f64 = 0.05;
 const PLANE_TOLERANCE_M: f64 = 1e-9;
+const GEOMETRY_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
 
 type Vertex = [f64; 3];
 type Triangle = [usize; 3];
@@ -160,7 +161,7 @@ impl VertexMapAdvanced {
                 "rest vertices penetrate the collision plane",
             ));
         }
-        let (rest_faces, rest_normals) = normals(rest, triangles)
+        let (rest_faces, rest_normals) = rest_normals(rest, triangles)
             .ok_or_else(|| MeshMapError::invalid("degenerate faces or undefined rest normals"))?;
         let topology = Topology::new(rest, triangles)?;
         let tree = TriangleTree::new(rest, triangles);
@@ -278,15 +279,15 @@ impl VertexMapAdvanced {
         diagnostics.penetrating_vertices = self.plane.as_ref().map_or(0, |plane| {
             positions.iter().filter(|&&p| plane.penetrates(p)).count()
         });
-        diagnostics.inverted_triangles = self
-            .triangles
-            .iter()
-            .zip(&self.rest_faces)
-            .filter(|&(ids, rest_normal)| {
-                let normal = face_normal(ids.map(|i| positions[i]));
-                dot(&normal, rest_normal) <= 0.0
-            })
-            .count();
+        let mut normals = vec![[0.0; 3]; positions.len()];
+        for (&triangle, rest_normal) in self.triangles.iter().zip(&self.rest_faces) {
+            match face_normal(triangle.map(|i| positions[i])) {
+                Some(normal) if dot(&normal, rest_normal) > 0.0 => {
+                    accumulate_normal(&mut normals, triangle, normal);
+                }
+                _ => diagnostics.inverted_triangles += 1,
+            }
+        }
         diagnostics.max_edge_strain = max_edge_strain(&positions, &self.edges);
 
         let violation = if diagnostics.penetrating_vertices > 0 {
@@ -313,7 +314,7 @@ impl VertexMapAdvanced {
             return Err(rejected(violation, diagnostics));
         }
 
-        let (_, normals) = normals(&positions, &self.triangles)
+        normalize(&mut normals)
             .ok_or_else(|| rejected(MeshFrameViolation::NonFiniteGeometry, diagnostics))?;
         let self_intersections = self.tree.intersections(&positions, &self.triangles);
         diagnostics.self_intersections = Some(self_intersections);
@@ -390,15 +391,27 @@ struct Plane {
 impl Plane {
     fn new([x, y, z, offset]: [f64; 4]) -> Result<Self, MeshMapError> {
         let normal = [x, y, z];
-        let magnitude = length(normal);
-        let offset = offset / magnitude;
-        if magnitude <= 0.0 || !magnitude.is_finite() || !offset.is_finite() {
+        let scale = x.abs().max(y.abs()).max(z.abs());
+        if !finite(normal) || scale == 0.0 {
+            return Err(MeshMapError::invalid(
+                "collision plane needs a finite offset and nonzero normal",
+            ));
+        }
+        let scaled = normal.map(|value| value / scale);
+        let magnitude = length(scaled);
+        let scaled_offset = offset / scale;
+        let offset = if scaled_offset.is_finite() {
+            scaled_offset / magnitude
+        } else {
+            (offset / magnitude) / scale
+        };
+        if !offset.is_finite() {
             return Err(MeshMapError::invalid(
                 "collision plane needs a finite offset and nonzero normal",
             ));
         }
         Ok(Self {
-            normal: mul(normal, 1.0 / magnitude),
+            normal: scaled.map(|value| value / magnitude),
             offset,
         })
     }
@@ -481,24 +494,44 @@ fn signed_volume(positions: &[Vertex], triangles: &[Triangle], origin: Vertex) -
         / 6.0
 }
 
-fn normals(positions: &[Vertex], triangles: &[Triangle]) -> Option<(Vec<Vertex>, Vec<Vertex>)> {
+fn rest_normals(
+    positions: &[Vertex],
+    triangles: &[Triangle],
+) -> Option<(Vec<Vertex>, Vec<Vertex>)> {
     let mut faces = Vec::with_capacity(triangles.len());
     let mut vertices = vec![[0.0; 3]; positions.len()];
     for &triangle in triangles {
-        let normal = face_normal(triangle.map(|i| positions[i]));
+        let normal = face_normal(triangle.map(|i| positions[i]))?;
         faces.push(unit(normal)?);
-        for i in triangle {
-            vertices[i] = add(vertices[i], normal);
-        }
+        accumulate_normal(&mut vertices, triangle, normal);
     }
-    for normal in &mut vertices {
-        *normal = unit(*normal)?;
-    }
+    normalize(&mut vertices)?;
     Some((faces, vertices))
 }
 
-fn face_normal([a, b, c]: [Vertex; 3]) -> Vertex {
-    cross(&sub(b, a), &sub(c, a))
+fn accumulate_normal(normals: &mut [Vertex], triangle: Triangle, normal: Vertex) {
+    for i in triangle {
+        normals[i] = add(normals[i], normal);
+    }
+}
+
+fn normalize(normals: &mut [Vertex]) -> Option<()> {
+    for normal in normals {
+        *normal = unit(*normal)?;
+    }
+    Some(())
+}
+
+fn face_normal([a, b, c]: [Vertex; 3]) -> Option<Vertex> {
+    let (normal, roundoff) = cross_with_roundoff(sub(b, a), sub(c, a));
+    (finite(normal) && normal.into_iter().zip(roundoff).any(|(n, e)| n.abs() > e)).then_some(normal)
+}
+
+fn cross_with_roundoff(a: Vertex, b: Vertex) -> (Vertex, Vertex) {
+    let left = [a[1] * b[2], a[2] * b[0], a[0] * b[1]];
+    let right = [a[2] * b[1], a[0] * b[2], a[1] * b[0]];
+    let error = std::array::from_fn(|i| GEOMETRY_ROUNDOFF * (left[i].abs() + right[i].abs()));
+    (sub(left, right), error)
 }
 
 fn add(a: Vertex, b: Vertex) -> Vertex {

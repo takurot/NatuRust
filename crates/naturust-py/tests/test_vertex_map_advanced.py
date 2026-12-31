@@ -56,3 +56,24 @@ def test_advanced_vertex_map_rejects_invalid_geometry(bad_field, bad_value):
     args[bad_field] = bad_value
     with pytest.raises(ValueError):
         VertexMapAdvanced(**args)
+
+
+@pytest.mark.parametrize(("field", "shape", "dtype"), [
+    ("triangles", (4096, 2), np.int64),
+    ("triangles", (4096, 3), np.int64),
+    ("fixed", (4096,), np.bool_),
+    ("landmarks", (4096,), np.int64),
+])
+def test_rejects_wrong_shape_before_reading_broadcast_view(monkeypatch, field, shape, dtype):
+    class ShapeOnlyArray(np.ndarray):
+        def tolist(self):
+            pytest.fail("invalid shape was read")
+
+    bad = np.broadcast_to(dtype(0), shape).view(ShapeOnlyArray)
+    asarray = np.asarray
+    monkeypatch.setattr(np, "asarray", lambda array, *a, **kw:
+                        array if array is bad else asarray(array, *a, **kw))
+    args = dict(zip(("vertices", "triangles", "fixed", "landmarks"), grid()))
+    args[field] = bad
+    with pytest.raises(ValueError, match=field):
+        VertexMapAdvanced(**args)

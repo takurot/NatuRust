@@ -1,12 +1,8 @@
 use crate::math::{cross, dot};
 
-use super::{add, mul, sub, Triangle, Vertex};
+use super::{add, cross_with_roundoff, mul, sub, Triangle, Vertex, GEOMETRY_ROUNDOFF};
 
 const LEAF_SIZE: usize = 4;
-
-// Shared edges and vertices can touch. Inset these pairs slightly before testing
-// so a shared topological feature alone does not count as an intersection.
-const SHARED_VERTEX_INSET: f64 = 1e-7;
 
 pub(super) struct TriangleTree {
     indices: Vec<usize>,
@@ -185,23 +181,26 @@ impl Sweep<'_> {
         }
         let a_face = self.faces[a];
         let b_face = self.faces[b];
-        let shared = self.triangles[a]
-            .iter()
-            .filter(|id| self.triangles[b].contains(id))
-            .count();
-        if shared == 2 {
-            let a_normal = cross(&sub(a_face[1], a_face[0]), &sub(a_face[2], a_face[0]));
-            let b_normal = cross(&sub(b_face[1], b_face[0]), &sub(b_face[2], b_face[0]));
-            // An adjacent pair can only have positive-area overlap when it
-            // folds back onto the same side of the shared edge.
-            if dot(&a_normal, &b_normal) > 0.0 {
+        let a_ids = self.triangles[a];
+        let b_ids = self.triangles[b];
+        let mut shared = a_ids.into_iter().filter(|id| b_ids.contains(id));
+        let Some(vertex) = shared.next() else {
+            return triangles_overlap(a_face, b_face);
+        };
+        let shared_edge = shared.next().is_some();
+        if shared_edge {
+            let normal = |[x, y, z]: [Vertex; 3]| cross(&sub(y, x), &sub(z, x));
+            if dot(&normal(a_face), &normal(b_face)) > 0.0 {
                 return false;
             }
         }
-        if shared > 0 {
-            triangles_overlap(inset(a_face), inset(b_face))
+        let a = Wedge::new(a_face, a_ids, vertex);
+        let b = Wedge::new(b_face, b_ids, vertex);
+        if shared_edge {
+            // Opposite normals and coplanarity indicate a fold over the shared edge.
+            dot(&a.normal, &b.normal) < 0.0 && matches!(a.cut(b), PlaneCut::Coplanar)
         } else {
-            triangles_overlap(a_face, b_face)
+            beyond_vertex(a, b)
         }
     }
 }
@@ -210,9 +209,91 @@ fn centroid([a, b, c]: [Vertex; 3]) -> Vertex {
     add(add(mul(a, 1.0 / 3.0), mul(b, 1.0 / 3.0)), mul(c, 1.0 / 3.0))
 }
 
-fn inset(face: [Vertex; 3]) -> [Vertex; 3] {
-    let centre = centroid(face);
-    face.map(|p| add(p, mul(sub(centre, p), SHARED_VERTEX_INSET)))
+#[derive(Clone, Copy)]
+struct Wedge {
+    rays: [Vertex; 2],
+    normal: Vertex,
+    normal_roundoff: Vertex,
+}
+
+enum PlaneCut {
+    Empty,
+    Ray(Vertex),
+    Coplanar,
+}
+
+impl Wedge {
+    fn new(face: [Vertex; 3], ids: Triangle, vertex: usize) -> Self {
+        let corner = ids.iter().position(|&id| id == vertex).unwrap();
+        let rays = [1, 2].map(|i| {
+            let ray = sub(face[(corner + i) % 3], face[corner]);
+            let scale = ray[0].abs().max(ray[1].abs()).max(ray[2].abs());
+            ray.map(|value| value / scale)
+        });
+        let (normal, normal_roundoff) = cross_with_roundoff(rays[0], rays[1]);
+        Self {
+            rays,
+            normal,
+            normal_roundoff,
+        }
+    }
+
+    fn signed_distance(self, ray: Vertex) -> f64 {
+        let distance = dot(&self.normal, &ray);
+        let magnitude = ray.map(f64::abs);
+        let error = dot(&self.normal_roundoff, &magnitude)
+            + GEOMETRY_ROUNDOFF * dot(&self.normal.map(f64::abs), &magnitude);
+        if distance.abs() <= error {
+            0.0
+        } else {
+            distance
+        }
+    }
+
+    fn cut(self, other: Self) -> PlaneCut {
+        let [a, b] = other.rays;
+        let [d_a, d_b] = other.rays.map(|ray| self.signed_distance(ray));
+        match (d_a, d_b) {
+            (0.0, 0.0) => PlaneCut::Coplanar,
+            (0.0, _) => PlaneCut::Ray(a),
+            (_, 0.0) => PlaneCut::Ray(b),
+            _ if d_a.is_sign_positive() == d_b.is_sign_positive() => PlaneCut::Empty,
+            _ => {
+                let sum = d_a.abs() + d_b.abs();
+                PlaneCut::Ray(add(mul(a, d_b.abs() / sum), mul(b, d_a.abs() / sum)))
+            }
+        }
+    }
+
+    fn contains(self, ray: Vertex) -> bool {
+        let axis = (0..3)
+            .max_by(|&a, &b| self.normal[a].abs().total_cmp(&self.normal[b].abs()))
+            .unwrap();
+        let x = (axis + 1) % 3;
+        let y = (axis + 2) % 3;
+        let orientation = self.normal[axis].signum();
+        let ordered = |a: Vertex, b: Vertex| {
+            let first = a[x] * b[y];
+            let second = a[y] * b[x];
+            orientation * (first - second) >= -GEOMETRY_ROUNDOFF * (first.abs() + second.abs())
+        };
+        ordered(self.rays[0], ray) && ordered(ray, self.rays[1])
+    }
+}
+
+fn beyond_vertex(a: Wedge, b: Wedge) -> bool {
+    // From the shared vertex, each triangle spans a wedge of rays. A common ray
+    // means the intersection extends beyond that vertex.
+    match (a.cut(b), b.cut(a)) {
+        (PlaneCut::Empty, _) | (_, PlaneCut::Empty) => false,
+        (PlaneCut::Ray(from_b), PlaneCut::Ray(from_a)) => dot(&from_a, &from_b) > 0.0,
+        (PlaneCut::Ray(ray), PlaneCut::Coplanar) => a.contains(ray),
+        (PlaneCut::Coplanar, PlaneCut::Ray(ray)) => b.contains(ray),
+        (PlaneCut::Coplanar, PlaneCut::Coplanar) => {
+            b.rays.into_iter().any(|ray| a.contains(ray))
+                || a.rays.into_iter().any(|ray| b.contains(ray))
+        }
+    }
 }
 
 fn triangles_overlap(a: [Vertex; 3], b: [Vertex; 3]) -> bool {
@@ -225,11 +306,13 @@ fn triangles_overlap(a: [Vertex; 3], b: [Vertex; 3]) -> bool {
     let a_normal = cross(&a_edges[0], &a_edges[1]);
     let b_normal = cross(&b_edges[0], &b_edges[1]);
     let separates = |axis: Vertex| {
+        let abs_axis = axis.map(f64::abs);
         let interval = |face: [Vertex; 3]| {
-            face.iter()
-                .map(|point| dot(point, &axis))
-                .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], value| {
-                    [lo.min(value), hi.max(value)]
+            face.into_iter()
+                .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], point| {
+                    let value = dot(&point, &axis);
+                    let error = GEOMETRY_ROUNDOFF * dot(&point.map(f64::abs), &abs_axis);
+                    [lo.min(value - error), hi.max(value + error)]
                 })
         };
         let [a_lo, a_hi] = interval(a);

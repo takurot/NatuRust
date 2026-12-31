@@ -274,3 +274,133 @@ fn rejects_excess_cage_volume_when_every_vertex_is_constrained() {
         diagnostics,
     }) if diagnostics.volume_error.unwrap() > 0.05));
 }
+
+fn isolate_geometry(mut points: Vec<[f64; 3]>, mut faces: Vec<[usize; 3]>) -> Grid {
+    let start = points.len();
+    let (rest, triangles, landmarks) = grid();
+    points.extend(rest.into_iter().map(|[x, y, z]| [x + 5.0, y, z]));
+    faces.extend(triangles.into_iter().map(|face| face.map(|i| start + i)));
+    (points, faces, landmarks.map(|i| start + i))
+}
+
+#[test]
+fn rejects_an_edge_crossing_beyond_a_shared_vertex() {
+    let (rest, faces, mut landmarks) = isolate_geometry(
+        vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [-0.05, 0.25, 0.0],
+            [0.0, 0.0, -1.0],
+        ],
+        vec![[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]],
+    );
+    landmarks[0] = 4;
+    let fixed: Vec<_> = (0..rest.len()).map(|i| i < 6 && i != 4).collect();
+    let mesh = VertexMapAdvanced::new(
+        &rest,
+        &faces,
+        &fixed,
+        landmarks,
+        AdvancedMeshOptions::default(),
+    )
+    .unwrap();
+    let mut moves = [[0.0; 3]; 19];
+    moves[0] = [0.1, 0.0, 0.0];
+    assert!(matches!(
+        mesh.apply(&Points::from(moves)),
+        Err(MeshMapError::RejectedFrame {
+            violation: MeshFrameViolation::SelfIntersection,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn rejects_overlapping_tilted_coplanar_faces_in_either_order() {
+    let (rest, mut faces, landmarks) = isolate_geometry(
+        vec![
+            [0.0, 0.0, 0.0],
+            [0.125, 0.0, 0.125],
+            [0.0, 0.1, 0.1],
+            [5.0 / 128.0, 1.0 / 128.0, 6.0 / 128.0],
+            [1.0 / 128.0, 5.0 / 128.0, 6.0 / 128.0],
+            [10.0 / 128.0, 2.0 / 128.0, 12.0 / 128.0],
+        ],
+        vec![[0, 1, 2], [3, 4, 5]],
+    );
+    for _ in 0..2 {
+        assert!(matches!(
+            VertexMapAdvanced::new(
+                &rest,
+                &faces,
+                &vec![false; rest.len()],
+                landmarks,
+                AdvancedMeshOptions::default(),
+            ),
+            Err(MeshMapError::InvalidMesh {
+                reason: "rest mesh intersects itself"
+            })
+        ));
+        faces.swap(0, 1);
+    }
+}
+
+#[test]
+fn rejects_a_collapsed_face_despite_roundoff_in_the_cross_product() {
+    let e = f64::EPSILON / 2.0;
+    let (mut rest, faces, mut landmarks) = isolate_geometry(
+        vec![
+            [1.0, 3.0, 0.0],
+            [0.5, 1.625, 0.0],
+            [-0.25 - e, -0.75 - 3.0 * e, 0.0],
+        ],
+        vec![[0, 1, 2]],
+    );
+    landmarks[0] = 1;
+    let fixed: Vec<_> = (0..rest.len()).map(|i| i == 0 || i == 2).collect();
+    let options = AdvancedMeshOptions::default();
+    let mesh = VertexMapAdvanced::new(&rest, &faces, &fixed, landmarks, options).unwrap();
+    let mut moves = [[0.0; 3]; 19];
+    moves[0] = [0.0, -0.125, 0.0];
+    assert!(matches!(
+        mesh.apply(&Points::from(moves)),
+        Err(MeshMapError::RejectedFrame {
+            violation: MeshFrameViolation::InvertedTriangle,
+            ..
+        })
+    ));
+    rest[1][1] = 1.5;
+    assert!(matches!(
+        VertexMapAdvanced::new(&rest, &faces, &fixed, landmarks, options),
+        Err(MeshMapError::InvalidMesh { .. })
+    ));
+}
+
+#[test]
+fn collision_tolerance_is_independent_of_plane_scale() {
+    let (rest, triangles, landmarks) = grid();
+    for scale in [1.0, 1.6e-162, 1e200, f64::from_bits(1)] {
+        let options = AdvancedMeshOptions {
+            collision_plane: Some([0.0, 0.0, scale, 0.0]),
+            ..AdvancedMeshOptions::default()
+        };
+        let mesh = VertexMapAdvanced::new(
+            &rest,
+            &triangles,
+            &vec![false; rest.len()],
+            landmarks,
+            options,
+        )
+        .unwrap();
+        assert!(mesh.apply(&Points::from([[0.0, 0.0, -0.8e-9]; 19])).is_ok());
+        assert!(matches!(
+            mesh.apply(&Points::from([[0.0, 0.0, -1.2e-9]; 19])),
+            Err(MeshMapError::RejectedFrame {
+                violation: MeshFrameViolation::PlanePenetration,
+                ..
+            })
+        ));
+    }
+}

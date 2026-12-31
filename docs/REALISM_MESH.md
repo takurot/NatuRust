@@ -59,8 +59,10 @@ triangle orientation against the rest normal, cage volume, and the optional
 plane. The default edge limit is 0.5, or a 50% change in length. A
 rest-triangle bounding volume hierarchy refits to the current positions
 before checking intersections. Edges and vertices shared by adjacent faces
-are allowed to touch. An inset of `1e-7` of triangle size distinguishes
-shared contact from overlap in those pairs. The intersection check works on
+are allowed to touch. For a shared vertex, the check looks for a common
+ray from that vertex through both triangles. For a shared edge, it checks
+for coplanar overlap. Separating projections and triangle areas use
+scale-dependent roundoff bounds. The intersection check works on
 individual frames. Orientation against the rest normal deliberately rejects
 large local turns. These limits can reject legitimate motion on a coarse or
 thin technical surface.
@@ -97,14 +99,14 @@ checks each frame's output and records zero frame failures.
 
 | Mode and stage | Samples per run | Median (ms) | Run median range (ms) | P95 (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| Gaussian preprocessing | 10 | 1.317 | 1.303–1.722 | 3.418 |
-| Advanced preprocessing | 10 | 23.848 | 22.664–35.983 | 36.322 |
-| Gaussian displacement | 50 | 0.074 | 0.072–0.076 | 0.165 |
-| Advanced positions, normals and checks | 50 | 7.889 | 7.295–8.772 | 13.315 |
+| Gaussian preprocessing | 10 | 1.230 | 1.226–1.246 | 1.308 |
+| Advanced preprocessing | 10 | 22.372 | 22.306–22.948 | 23.005 |
+| Gaussian displacement | 50 | 0.069 | 0.068–0.073 | 0.076 |
+| Advanced positions, normals and checks | 50 | 8.264 | 8.236–8.870 | 8.629 |
 
 The V1 map's estimated storage is 1,485,968 bytes. The advanced map
 reports 5,174,888 bytes. The respective output arrays use 240,000 and
-480,000 bytes. One run peaked at 22,937,600 bytes resident for the process
+480,000 bytes. One run peaked at 20,037,632 bytes resident for the process
 that measured both maps, including its inputs and scratch buffers.
 The benchmark times mesh operations on the same grid. Its frame times
 include different outputs and checks and exclude the model and renderer.

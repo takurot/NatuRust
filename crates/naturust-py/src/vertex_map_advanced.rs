@@ -43,15 +43,23 @@ impl VertexMapAdvanced {
     ) -> PyResult<Self> {
         let py = vertices.py();
         let vertices = arrays::rows::<3>(vertices, "vertices")?;
-        let triangles = array_values(triangles, "triangles", "iu")?
-            .extract::<Vec<[usize; 3]>>()
-            .map_err(|_| {
-                PyValueError::new_err("triangles must have shape (N, 3) with nonnegative IDs")
-            })?;
-        let fixed = array_values(fixed, "fixed", "b")?
+        // An undirected edge can occur in at most two faces, with three edges per face.
+        let n = vertices.len();
+        let max_faces = n.saturating_mul(n.saturating_sub(1)) / 3;
+        let triangles = array_values(
+            triangles,
+            "triangles",
+            "iu",
+            |s| matches!(s, [count, 3] if *count <= max_faces),
+        )?
+        .extract::<Vec<[usize; 3]>>()
+        .map_err(|_| {
+            PyValueError::new_err("triangles must have shape (N, 3) with nonnegative IDs")
+        })?;
+        let fixed = array_values(fixed, "fixed", "b", |s| s == [vertices.len()])?
             .extract::<Vec<bool>>()
             .map_err(|_| PyValueError::new_err("fixed must have shape (N,)"))?;
-        let landmarks = array_values(landmarks, "landmarks", "iu")?
+        let landmarks = array_values(landmarks, "landmarks", "iu", |s| s == [19])?
             .extract::<[usize; 19]>()
             .map_err(|_| {
                 PyValueError::new_err("landmarks must have shape (19,) with nonnegative IDs")
@@ -107,11 +115,18 @@ fn array_values<'py>(
     x: &Bound<'py, PyAny>,
     name: &str,
     allowed_kinds: &str,
+    fits: impl FnOnce(&[usize]) -> bool,
 ) -> PyResult<Bound<'py, PyAny>> {
     let array = x.py().import("numpy")?.call_method1("asarray", (x,))?;
     let actual_kind: String = array.getattr("dtype")?.getattr("kind")?.extract()?;
     if !allowed_kinds.contains(&actual_kind) {
         return Err(PyValueError::new_err(format!("invalid dtype for {name}")));
+    }
+    let shape: Vec<usize> = array.getattr("shape")?.extract()?;
+    if !fits(&shape) {
+        return Err(PyValueError::new_err(format!(
+            "{name} has invalid shape {shape:?}"
+        )));
     }
     array.call_method0("tolist")
 }
