@@ -201,6 +201,22 @@ def test_check_rejects_manifest_symlink_loop(tmp_path):
     assert done.stderr.startswith("dataset registry:")
 
 
+def test_register_rejects_trajectory_symlink_loop(tmp_path):
+    _, path = make_case(tmp_path)
+    trajectory = tmp_path / "case-a.csv"
+    trajectory.unlink()
+    try:
+        trajectory.symlink_to(trajectory)
+    except (NotImplementedError, OSError):
+        pytest.skip("symbolic links unavailable")
+
+    done = run(tmp_path, "register", str(path))
+    assert done.returncode == 2
+    assert done.stderr.startswith("dataset registry:")
+    assert "case-a.csv" in done.stderr
+    assert not (tmp_path / "registry.json").exists()
+
+
 @pytest.mark.parametrize(("field", "value"), [
     ("adult", False),
     ("units", {"time": "s", "displacement": "mm"}),

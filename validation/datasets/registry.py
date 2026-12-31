@@ -138,8 +138,8 @@ def _file_path(directory, filename):
     path = Path(filename)
     if path.is_absolute() or ":" in filename or "\\" in filename or ".." in path.parts or path.suffix != ".csv":
         raise ValueError("file: expected a relative numeric trajectory .csv in the registry directory")
-    resolved = (directory / path).resolve()
-    if not resolved.is_relative_to(directory.resolve()):
+    resolved = _resolve_path(directory / path, "trajectory")
+    if not resolved.is_relative_to(directory):
         raise ValueError("file: trajectory must stay in the registry directory")
     return resolved
 
@@ -208,16 +208,16 @@ def _read_json(path):
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_keys)
 
 
-def _manifest_path(path):
+def _resolve_path(path, label):
     try:
         return Path(path).resolve()
     except RuntimeError as exc:
-        raise ValueError(f"{path}: cannot resolve manifest path") from exc
+        raise ValueError(f"{path}: cannot resolve {label} path") from exc
 
 
 def load_registry(path=DEFAULT_REGISTRY):
     """Read a manifest and verify content hashes, trajectories and split independence."""
-    entries, _ = _load_registry(_manifest_path(path))
+    entries, _ = _load_registry(_resolve_path(path, "manifest"))
     return entries
 
 
@@ -268,7 +268,7 @@ def _write(path, entries):
 
 def register(path, metadata_path):
     """Validate and atomically register a local numeric trajectory."""
-    path = _manifest_path(path)
+    path = _resolve_path(path, "manifest")
     metadata = _entry(_read_json(Path(metadata_path)), stored=False)
     digests = _trajectory_digests(path.parent, metadata["file"])
     candidate = {**metadata, "sha256": digests.checksum}
