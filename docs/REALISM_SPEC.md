@@ -219,15 +219,17 @@ One release run on an Apple M2 used Python 3.11.2, Rust 1.92.0, Chromium
 order. Export time includes the Python process startup. FPS shows the
 median and observed range. Callback p95 is the median of each run's p95.
 
-| Mode | People | Export median | Drawn FPS | Callback p95 | HTML |
-|---|---:|---:|---:|---:|---:|
-| Legacy | 1 | 0.073 s | 60.0 (57.1–60.0) | 0.2 ms | 0.19 MB |
-| Legacy | 100 | 0.644 s | 18.6 (14.7–19.0) | 0.3 ms | 7.06 MB |
-| A/B, one scenario | 1 | 0.180 s | 32.5 (28.1–40.3) | 0.6 ms | 1.12 MB |
-| A/B, one scenario | 100 | 1.275 s | 8.1 (7.8–9.4) | 0.8 ms | 11.98 MB |
+| Mode | People | Export median | Drawn FPS | Callback p95 | HTML | WebGL buffers |
+|---|---:|---:|---:|---:|---:|---:|
+| Legacy | 1 | 0.076 s | 58.1 (49.7–60.0) | 0.1 ms | 0.19 MB | 0.14 MB |
+| A/B, one scenario | 1 | 0.205 s | 27.0 (25.3–32.4) | 0.8 ms | 1.14 MB | 0.58 MB |
+| Legacy | 100 | 0.612 s | 13.4 (7.0–15.5) | 0.3 ms | 7.06 MB | 5.28 MB |
+| A/B, one scenario | 100 | 1.534 s | 6.1 (3.5–6.7) | 1.1 ms | 12.65 MB | 8.86 MB |
 
-The 100-person A/B export retained 6.28 MB of Rust mesh map storage.
-Its seven-scenario file was 78.97 MB in a separate run. The single-person
+WebGL buffers count bytes supplied to WebGL for vertices, mesh indices,
+and playback tracks. The 100-person A/B export retained 6.28 MB of
+Rust mesh map storage. Use `--scenario NAME` to export a subset of the
+seven scenarios. The single-person
 synthetic walk, run, stop, and turn accepted every constrained frame.
 The archived unseen run rejected frames against the display constraints.
 Those frames show the last accepted mesh alongside the current landmarks
