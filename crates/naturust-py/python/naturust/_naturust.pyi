@@ -4,7 +4,7 @@ from typing import Any, SupportsFloat, SupportsIndex, TypedDict, Union, final
 import numpy as np
 import numpy.typing as npt
 
-__all__ = ["CausalDriveFilter", "MeshFrameError", "NotAdultError", "SwayModel", "VertexMap",
+__all__ = ["BodyProfile", "CausalDriveFilter", "MeshFrameError", "NotAdultError", "ProfileModel", "SwayModel", "VertexMap",
            "VertexMapAdvanced", "arm_swing", "drive_from_poses", "drive_from_timed_poses"]
 
 _Vector = tuple[float, float, float]
@@ -12,6 +12,50 @@ _Float = Union[SupportsFloat, SupportsIndex, str, bytes]
 _Displacement = Union[Mapping[str, npt.ArrayLike], npt.ArrayLike]
 
 class NotAdultError(ValueError): ...
+
+@final
+class BodyProfile:
+    def __new__(
+        cls,
+        volume_ml: SupportsFloat,
+        condition: str,
+        *,
+        side: str = "L",
+        softness: SupportsFloat = 1.0,
+        damping: SupportsFloat = 1.0,
+    ) -> BodyProfile: ...
+    @property
+    def version(self) -> int: ...
+    @property
+    def model_id(self) -> str: ...
+    @property
+    def experimental(self) -> bool: ...
+    @property
+    def volume_ml(self) -> float: ...
+    @property
+    def condition(self) -> str: ...
+    @property
+    def side(self) -> str: ...
+    @property
+    def softness(self) -> float: ...
+    @property
+    def damping(self) -> float: ...
+    @property
+    def volume_bounds_ml(self) -> tuple[float, float]: ...
+
+@final
+class ProfileModel:
+    def __new__(cls, profile: BodyProfile, *, adult: bool | None = None) -> ProfileModel: ...
+    @property
+    def profile(self) -> BodyProfile: ...
+    @property
+    def rest(self) -> dict[str, _Vector]: ...
+    def positions(self, displacement: _Displacement) -> dict[str, _Vector]: ...
+    def reset(self) -> None: ...
+    def step(self, dt: _Float, drive: Iterable[_Float], arm: SupportsFloat = 0.0) -> dict[str, _Vector]: ...
+    def run(
+        self, dt: _Float, drives: npt.ArrayLike, arms: npt.ArrayLike | None = None
+    ) -> np.ndarray[Any, np.dtype[np.float64]]: ...
 
 @final
 class SwayModel:

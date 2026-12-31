@@ -8,6 +8,7 @@ mod history;
 mod math;
 mod model;
 mod motion;
+mod profile;
 mod readout;
 mod readout400;
 mod types;
@@ -18,6 +19,7 @@ pub use drive::{arm_swing, drive_from_poses};
 pub use error::Error;
 pub use model::SwayModel;
 pub use motion::{drive_from_timed_poses, CausalDriveFilter, MotionLimits, PoseSample, TimedDrive};
+pub use profile::{BodyProfile, ProfileModel};
 pub use types::{
     Condition, Drive, Options, Point, Points, Side, Volume, DAMPING_RANGE, GRAVITY, MAX_VOLUME_ML,
     SOFTNESS_RANGE, VOLUMES_ML,

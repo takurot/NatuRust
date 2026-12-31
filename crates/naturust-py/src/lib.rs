@@ -7,6 +7,7 @@ mod arrays;
 mod drive;
 mod model;
 mod motion;
+mod profile;
 mod vertex_map;
 mod vertex_map_advanced;
 
@@ -41,6 +42,8 @@ fn _naturust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("NotAdultError", m.py().get_type::<NotAdultError>())?;
     m.add_class::<model::SwayModel>()?;
     m.add_class::<motion::CausalDriveFilter>()?;
+    m.add_class::<profile::BodyProfile>()?;
+    m.add_class::<profile::ProfileModel>()?;
     m.add_class::<vertex_map::VertexMap>()?;
     m.add_class::<vertex_map_advanced::VertexMapAdvanced>()?;
     m.add(
