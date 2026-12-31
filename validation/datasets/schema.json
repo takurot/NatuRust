@@ -1,0 +1,415 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "NatuRust trajectory registry v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "entries"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_.-]{0,79}$"
+    },
+    "entry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "modality": {
+          "enum": [
+            "fem",
+            "human"
+          ]
+        },
+        "split": {
+          "enum": [
+            "train",
+            "validation",
+            "test"
+          ]
+        },
+        "shape_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "sequence_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "motion": {
+          "$ref": "#/$defs/identifier"
+        },
+        "support": {
+          "$ref": "#/$defs/identifier"
+        },
+        "side": {
+          "enum": [
+            "L",
+            "R"
+          ]
+        },
+        "volume_ml": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "adult": {
+          "const": true
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^:\\\\]+\\.csv$"
+        },
+        "coordinate_frame": {
+          "const": "thorax_x_left_y_up_z_forward"
+        },
+        "quantity": {
+          "const": "displacement_from_rest"
+        },
+        "units": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "const": "s"
+            },
+            "displacement": {
+              "const": "m"
+            }
+          },
+          "required": [
+            "time",
+            "displacement"
+          ],
+          "additionalProperties": false
+        },
+        "provenance": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "$ref": "#/$defs/text"
+            },
+            "license": {
+              "$ref": "#/$defs/text"
+            },
+            "permission_reference": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "required": [
+            "source",
+            "license",
+            "permission_reference"
+          ],
+          "additionalProperties": false
+        },
+        "sampling": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "required": [
+            "description"
+          ],
+          "additionalProperties": false
+        },
+        "landmark_mapping": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "T1",
+              "T2",
+              "U1",
+              "U2",
+              "U3",
+              "U4",
+              "U5",
+              "M1",
+              "M2",
+              "M3",
+              "M4",
+              "M5",
+              "N1",
+              "N2",
+              "N3",
+              "N4",
+              "N5",
+              "B2",
+              "B3"
+            ]
+          },
+          "minProperties": 19,
+          "maxProperties": 19,
+          "additionalProperties": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "quality": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "enum": [
+                "ok",
+                "doubtful"
+              ]
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/text"
+              }
+            }
+          },
+          "required": [
+            "status",
+            "reasons"
+          ],
+          "additionalProperties": false
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "human": {
+          "type": "object",
+          "properties": {
+            "participant_id": {
+              "$ref": "#/$defs/identifier"
+            },
+            "anonymized": {
+              "const": true
+            },
+            "consent_reference": {
+              "$ref": "#/$defs/text"
+            },
+            "ethics_reference": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "required": [
+            "participant_id",
+            "anonymized",
+            "consent_reference",
+            "ethics_reference"
+          ],
+          "additionalProperties": false
+        },
+        "fem": {
+          "type": "object",
+          "properties": {
+            "geometry": {
+              "$ref": "#/$defs/text"
+            },
+            "materials": {
+              "$ref": "#/$defs/text"
+            },
+            "solver": {
+              "$ref": "#/$defs/text"
+            },
+            "mesh_resolution": {
+              "$ref": "#/$defs/text"
+            },
+            "timestep_s": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "checks": {
+              "type": "object",
+              "properties": {
+                "convergence": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "not_checked"
+                  ]
+                },
+                "mesh_resolution": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "not_checked"
+                  ]
+                },
+                "contact": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "not_checked"
+                  ]
+                },
+                "element_orientation": {
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "not_checked"
+                  ]
+                }
+              },
+              "required": [
+                "convergence",
+                "mesh_resolution",
+                "contact",
+                "element_orientation"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "geometry",
+            "materials",
+            "solver",
+            "mesh_resolution",
+            "timestep_s",
+            "checks"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "modality",
+        "split",
+        "shape_id",
+        "sequence_id",
+        "motion",
+        "support",
+        "side",
+        "volume_ml",
+        "adult",
+        "file",
+        "coordinate_frame",
+        "quantity",
+        "units",
+        "provenance",
+        "sampling",
+        "landmark_mapping",
+        "quality",
+        "sha256"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "modality": {
+                "const": "human"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "human"
+            ],
+            "not": {
+              "required": [
+                "fem"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "fem"
+            ],
+            "not": {
+              "required": [
+                "human"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "quality": {
+                "properties": {
+                  "status": {
+                    "const": "doubtful"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "quality": {
+                "properties": {
+                  "reasons": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "quality": {
+                "properties": {
+                  "reasons": {
+                    "maxItems": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "modality": {
+                "const": "fem"
+              },
+              "quality": {
+                "properties": {
+                  "status": {
+                    "const": "ok"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "fem": {
+                "properties": {
+                  "checks": {
+                    "properties": {
+                      "convergence": {
+                        "const": "passed"
+                      },
+                      "mesh_resolution": {
+                        "const": "passed"
+                      },
+                      "contact": {
+                        "const": "passed"
+                      },
+                      "element_orientation": {
+                        "const": "passed"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
