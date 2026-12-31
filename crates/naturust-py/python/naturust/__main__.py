@@ -11,6 +11,7 @@ COLUMNS = "t,fx,fy,fz,wx,wy,wz,ax,ay,az,p".split(",")
 
 
 _EXPERIMENTAL_MAX_STEP_S = 0.1
+_MAX_TIMESTAMP_ROUNDOFF_S = 1e-6
 
 
 def main(argv=None):
@@ -44,8 +45,11 @@ def main(argv=None):
         for row, (t, *drive, p) in enumerate(data, 1):
             start, end = (t, data[1][0]) if last is None else (last, t)
             dt = end - start
-            if experimental and end <= start + _EXPERIMENTAL_MAX_STEP_S:
-                dt = min(dt, _EXPERIMENTAL_MAX_STEP_S)
+            if experimental and dt > _EXPERIMENTAL_MAX_STEP_S:
+                scale = max(abs(start), abs(end), _EXPERIMENTAL_MAX_STEP_S)
+                roundoff = min(scale * sys.float_info.epsilon, _MAX_TIMESTAMP_ROUNDOFF_S)
+                if dt - _EXPERIMENTAL_MAX_STEP_S <= roundoff:
+                    dt = _EXPERIMENTAL_MAX_STEP_S
             moved = model.step(dt, drive, p)
             if not all(math.isfinite(x) for k in POINTS for x in moved[k]):
                 raise ValueError(f"row {row}: the result is not finite")

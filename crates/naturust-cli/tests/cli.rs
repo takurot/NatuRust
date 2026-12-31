@@ -424,11 +424,12 @@ fn experimental_v2_accepts_csv_intervals_at_ten_hertz() {
         "--model",
         "experimental-v2",
     ];
-    let csv = ["0", "0.1", "0.2", "0.3", "0.4"]
-        .into_iter()
-        .enumerate()
-        .fold(sample(5), |csv, (i, time)| set_cell(&csv, i + 1, 0, time));
-    assert_eq!(stdout(&run(&options, csv.as_bytes())).lines().count(), 6);
-    let too_long = set_cell(&csv, 5, 0, "0.400001");
-    assert_fails(&run(&options, too_long.as_bytes()), "0.1");
+    for offset in [0.0, 1_700_000_000.0] {
+        let csv = (0..9).fold(sample(9), |csv, i| {
+            set_cell(&csv, i + 1, 0, &format!("{:.1}", offset + i as f64 / 10.0))
+        });
+        assert_eq!(stdout(&run(&options, csv.as_bytes())).lines().count(), 10);
+        let too_long = set_cell(&csv, 9, 0, &format!("{:.6}", offset + 0.800001));
+        assert_fails(&run(&options, too_long.as_bytes()), "0.1");
+    }
 }

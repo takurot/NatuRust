@@ -23,10 +23,11 @@ def test_gate_requires_population_eligibility_and_reports_per_case_failures():
     assert good["passes"]
 
 
-def test_gate_accepts_exact_mean_improvement_and_regression_limits():
-    gate = compare_gate({"a": 1.0}, {"a": 0.8}, independent=True, phase_failures=[])
+@pytest.mark.parametrize(("baseline", "candidate"), [(1.0, 0.8), (0.7, 0.56)])
+def test_gate_accepts_exact_mean_improvement_and_regression_limits(baseline, candidate):
+    gate = compare_gate({"a": baseline}, {"a": candidate}, independent=True, phase_failures=[])
     assert gate["passes"]
-    archive = compare_gate({"a": 1.0}, {"a": 0.8}, independent=False, phase_failures=[])
+    archive = compare_gate({"a": baseline}, {"a": candidate}, independent=False, phase_failures=[])
     assert archive["meets_numeric_gate"] and not archive["passes"]
 
     gate = compare_gate({"a": 2.0, "b": 1.0}, {"a": 1.0, "b": 1.1},

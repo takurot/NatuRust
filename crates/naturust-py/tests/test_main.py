@@ -84,17 +84,19 @@ def test_experimental_v2_cli_matches_explicit_python_model(tmp_path):
         assert got[index][1:] == [f"{value * 1000:.6f}" for point in POINTS for value in points[point]]
 
 
-def test_experimental_v2_accepts_csv_intervals_at_ten_hertz(tmp_path, capsys):
+@pytest.mark.parametrize("offset", [0.0, 1_700_000_000.0])
+def test_experimental_v2_accepts_csv_intervals_at_ten_hertz(tmp_path, capsys, offset):
     source = tmp_path / "10hz.csv"
     output = tmp_path / "v2.csv"
     options = [str(source), "--volume", "400", "--adult", "--model", "experimental-v2", "-o", str(output)]
-    rows = [",".join(ours.COLUMNS)] + [f"{t},0,-9.81,0,0,0,0,0,0,0,0" for t in ("0", "0.1", "0.2", "0.3", "0.4")]
+    rest = ",0,-9.81,0,0,0,0,0,0,0,0"
+    rows = [",".join(ours.COLUMNS)] + [f"{offset + i / 10:.1f}{rest}" for i in range(9)]
     source.write_text("\n".join(rows) + "\n")
     ours.main(options)
-    assert len(output.read_text().splitlines()) == 6
+    assert len(output.read_text().splitlines()) == 10
     output.unlink()
 
-    rows[-1] = rows[-1].replace("0.4,", "0.400001,", 1)
+    rows[-1] = f"{offset + 0.800001:.6f}{rest}"
     source.write_text("\n".join(rows) + "\n")
     with pytest.raises(SystemExit) as exc:
         ours.main(options)

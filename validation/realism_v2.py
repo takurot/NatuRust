@@ -93,12 +93,14 @@ def compare_gate(baseline, candidate, *, independent, phase_failures):
     """Apply the archive gate without certifying shared-geometry archive data as independent."""
     if not baseline or baseline.keys() != candidate.keys():
         raise ValueError("Gate operands must have identical, nonempty case IDs.")
-    baseline_total = sum(baseline.values())
+    baseline_total = math.fsum(baseline.values())
     if baseline_total <= 0:
         raise ValueError("The baseline mean error must be positive.")
-    ratio = sum(candidate.values()) / baseline_total
+    ratio = math.fsum(candidate.values()) / baseline_total
     regressions = [key for key in baseline if candidate[key] > 1.10 * baseline[key]]
-    numeric = ratio <= 0.80 and not regressions and not phase_failures
+    cutoff = 0.80
+    meets_mean = ratio <= cutoff + 2 * math.ulp(cutoff)
+    numeric = meets_mean and not regressions and not phase_failures
     return {
         "mean_relative_change": ratio - 1,
         "case_rmse_failures": regressions,

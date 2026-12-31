@@ -177,9 +177,15 @@ fn render(
 
 fn step_seconds(start: f64, end: f64, model: ModelArg) -> f64 {
     const EXPERIMENTAL_MAX_STEP_S: f64 = 0.1;
+    const MAX_TIMESTAMP_ROUNDOFF_S: f64 = 1e-6;
     let dt = end - start;
-    if matches!(model, ModelArg::ExperimentalV2) && end <= start + EXPERIMENTAL_MAX_STEP_S {
-        dt.min(EXPERIMENTAL_MAX_STEP_S)
+    if matches!(model, ModelArg::V1) || dt <= EXPERIMENTAL_MAX_STEP_S {
+        return dt;
+    }
+    let scale = start.abs().max(end.abs()).max(EXPERIMENTAL_MAX_STEP_S);
+    let roundoff = (scale * f64::EPSILON).min(MAX_TIMESTAMP_ROUNDOFF_S);
+    if dt - EXPERIMENTAL_MAX_STEP_S <= roundoff {
+        EXPERIMENTAL_MAX_STEP_S
     } else {
         dt
     }
