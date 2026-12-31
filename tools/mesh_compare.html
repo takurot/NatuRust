@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NatuRust mesh comparison</title>
+<style>
+  :root { color-scheme: dark; background: #0c111a; color: #e2e8f1; font: 14px/1.45 system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 1600px; padding: 18px clamp(12px, 3vw, 42px); }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(21px, 3.3vw, 32px); font-weight: 670; letter-spacing: -.035em; }
+  h2 { font-size: 14px; font-weight: 650; }
+  .intro { color: #aab9cd; margin: 4px 0 15px; }
+  .controls, .transport, .legend, .panel-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+  .controls, .transport { padding: 10px 0; border-top: 1px solid #263244; }
+  button, select { font: inherit; color: inherit; background: #182336; border: 1px solid #35445b; border-radius: 5px; padding: 4px 8px; min-height: 33px; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #77dac5; outline-offset: 2px; }
+  #play { background: #1d5a51; border-color: #3e9b88; min-width: 64px; }
+  #frame { flex: 1 1 120px; min-width: 90px; accent-color: #77dac5; }
+  #status { min-width: 170px; font-variant-numeric: tabular-nums; color: #aab9cd; }
+  #provenance { color: #ffd394; }
+  .views, .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .pane, .chart { overflow: hidden; background: #101825; border: 1px solid #283448; border-radius: 8px; }
+  .panel-title { min-height: 50px; padding: 8px 12px; border-bottom: 1px solid #283448; justify-content: space-between; }
+  .pane canvas { display: block; width: 100%; height: clamp(215px, 42vh, 605px); touch-action: none; cursor: grab; }
+  .pane canvas:active { cursor: grabbing; }
+  .readout { min-height: 2.6em; padding: 7px 12px; color: #b9c8dc; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .legend { padding: 10px 0 12px; color: #aab9cd; font-size: 12px; }
+  #bar { width: clamp(90px, 18vw, 230px); height: 8px; border-radius: 9px; }
+  .attachment { color: #6fe1c7; }
+  .reference { color: #ffbf6f; }
+  .chart h2 { padding: 8px 12px 0; }
+  .chart canvas { display: block; width: 100%; height: 145px; }
+  #detail { margin: 10px 0 0; color: #aab9cd; font-size: 12px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 620px) { .views, .charts { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>NatuRust mesh comparison</h1>
+  <p class="intro">Experimental engineering view for adult 3D characters. A and B share a timeline, camera, and displacement scale.</p>
+</header>
+<section class="controls" aria-label="Comparison settings">
+  <label>Scenario <select id="scenario" aria-label="Scenario"></select></label>
+  <label>People <select id="people" aria-label="People"></select></label>
+  <label><input type="checkbox" id="wire" checked> Wireframe</label>
+  <label id="overlay" hidden><input type="checkbox" id="fem" checked> FEM landmarks</label>
+  <span id="provenance"></span>
+</section>
+<section class="transport" aria-label="Playback">
+  <button id="play" type="button">Play</button>
+  <button id="prev" type="button" aria-label="Previous frame">◀</button>
+  <button id="next" type="button" aria-label="Next frame">▶</button>
+  <input id="frame" aria-label="Frame" type="range" min="0" max="0" value="0">
+  <label>Playback speed <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
+  <button id="reset" type="button">Reset view</button>
+  <span id="status" role="status">Loading…</span>
+</section>
+<div class="views">
+  <section class="pane" id="pane-a" aria-labelledby="title-a">
+    <header class="panel-title"><h2 id="title-a">A · V1 Gaussian</h2></header>
+    <canvas id="view-a" aria-label="Comparison A mesh"></canvas>
+    <p class="readout" id="metrics-a"></p>
+  </section>
+  <section class="pane" id="pane-b" aria-labelledby="title-b">
+    <header class="panel-title"><h2 id="title-b">B</h2><select id="variant" aria-label="Comparison B"></select></header>
+    <canvas id="view-b" aria-label="Comparison B mesh"></canvas>
+    <p class="readout" id="metrics-b"></p>
+  </section>
+</div>
+<div class="legend" aria-label="Mesh legend">
+  <span>Displacement</span><span>0</span><span id="bar"></span><span id="top"></span>
+  <span class="attachment">Attachment strip</span><span>White points · model landmarks</span>
+  <span class="reference" id="fem-key" hidden>Amber points · FEM landmarks</span>
+  <span>Chest axes at origin · X longest, Y middle, Z shortest</span>
+</div>
+<div class="charts">
+  <section class="chart"><h2 id="trace-title">N3 displacement by axis</h2><canvas id="trace" aria-label="N3 displacement by axis in millimetres"></canvas></section>
+  <section class="chart"><h2>N3 sagittal trajectory</h2><canvas id="trajectory" aria-label="N3 sagittal trajectory in millimetres"></canvas></section>
+</div>
+<p id="detail"></p>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+__RENDERER__
+__SCRIPT__
+</script>
+</body>
+</html>

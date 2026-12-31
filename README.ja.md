@@ -63,6 +63,15 @@ cargo run --release -p naturust-cli -- validation/run_unseen.csv --volume 400 --
 python tools/mesh_viewer.py --adult -o mesh.html
 ```
 
+実験用の比較ビューアは、2画面の時刻と視点を同期します。合成の歩行・走行・停止・旋回や、
+アーカイブの走行・ダンスとFEMランドマークを比較できます。`--people 100` で群衆表示を追加します。
+
+```bash
+python tools/mesh_viewer.py --adult --compare -o comparison.html
+```
+
+評価結果とリリース条件は [リアリティ評価仕様](docs/REALISM_SPEC.md) を参照してください。
+
 ### 入力
 
 | 値 | 意味 |

@@ -140,3 +140,70 @@ The committed measurements describe one release benchmark run and its machine.
 [Machine metadata and sample statistics](../validation/realism_performance.json)
 
 Existing CI speed gates continue to use `tools/bench_ratio.py`.
+
+## Experimental A/B viewer
+
+Generate the page with the Python bindings installed with NumPy. The page
+loads from disk and starts paused.
+
+```sh
+python tools/mesh_viewer.py --adult --compare -o comparison.html
+python tools/mesh_viewer.py --adult --compare --people 100 -o crowd-comparison.html
+```
+
+The scenario selector includes synthetic multiaxis, walk, run, stop, and
+turn poses, plus archived running and dance inputs. A always uses the V1
+Gaussian map. B can isolate timestamped input, constrained geometry, or
+both. A and B use V1 physics throughout. For synthetic poses, A samples
+the pose uniformly at 60 Hz. The timestamped path processes the same pose
+trajectory sampled near 240 Hz with deterministic jitter and a 10 Hz
+offline cutoff. Archived inputs already contain chest drives. Their
+comparison offers Gaussian and constrained geometry.
+
+Both panels use the same technical grid with an added attachment strip.
+The constrained mode pins that strip. Each side has a planar proxy 15 mm
+behind the minimum rest Z coordinate. The grid is open, so volume is
+unavailable. A rejected frame holds the last accepted mesh or the rest
+mesh at startup. Its diagnostics describe the attempted frame. The N3
+plots continue to show the model landmarks, so a display rejection
+cannot hide a model response. The displayed shape uses 0.01 mm
+quantization. The charts and archived metrics use the original landmark
+values.
+
+Archived FEM overlay applies to the 400 mL unsupported left specimen.
+Only cases labeled `ok` produce a reference overlay and RMSE. The viewer
+uses the evaluation function and full scoring window above. A surface
+change leaves the 19-point trajectory used for that score intact.
+
+### Release gates
+
+| Change | Status |
+|---|---|
+| V1 release path | Continue to use the frozen archive, golden results, and existing performance gates. |
+| Timestamped input | Experimental. See [motion processing and the rate targets](REALISM_MOTION.md). |
+| Constrained mesh | Experimental. See [mesh constraints and results](REALISM_MESH.md). |
+| V2 physics | Pending issue #58. Enable a physics-model comparison after V2 and its evaluation are available. |
+| Human accuracy | Pending independent adult measurements with appropriate authorization and a frozen split under issue #56. |
+
+### Viewer performance
+
+The standard page retains its original V1 loop and crowd tiers. Comparison
+uses the fine grid up to 16 people and the coarse grid above that.
+Identical volume and support configurations share simulated data in the
+comparison crowd. Every displayed person still draws in both panels.
+
+Use `--profile` on a comparison export for Rust model run time, mesh
+construction and per-frame mapping time, map storage, and total output.
+Generation time includes input processing and packing. Run the separate
+offline benchmark to record export wall time and browser draw for 1 and
+100 people.
+
+```sh
+python tools/benchmark_mesh_compare.py --repeats 5
+```
+
+The legacy benchmark plays the original V1 bounce. The comparison
+benchmark plays the synthetic multiaxis case with the default constrained
+mesh in B. Browser callback timings include WebGL submission and page
+updates. FPS describes completed animation callbacks. The benchmark
+uses SwiftShader and does not report GPU execution time.

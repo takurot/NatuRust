@@ -26,4 +26,7 @@ jobs:
       - run: maturin build --release --locked -m crates/naturust-py/Cargo.toml -o dist
       - run: python -m pip install "$(ls dist/naturust-*.whl)[numpy]"
       - run: python -m playwright install --with-deps chromium
-      - run: python -m pytest tools/browser_tests
+      - run: cargo build --release --locked -p naturust-cli
+      - run: python -m pytest tools/browser_tests crates/naturust-py/tests/test_mesh_compare.py
+        env:
+          NATURUST_TEST_CLI: target/release/naturust

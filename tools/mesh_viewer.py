@@ -29,6 +29,7 @@ FINE, COARSE = (24, 4), (12, 3)  # (rows, columns between point columns); rows m
 FINE_UP_TO = 16
 AVOID_COLUMN_MULTIPLES = (len(naturust.VOLUMES_ML), len(naturust.CONDITIONS))
 TEMPLATE_PATH = Path(__file__).with_name("mesh_viewer.html")
+RENDERER_PATH = Path(__file__).with_name("mesh_render.js")
 TEMPLATE = TEMPLATE_PATH.read_text(encoding="utf-8")
 
 
@@ -187,6 +188,7 @@ def page(crowd):
     }
     return (TEMPLATE.replace("__SPREAD_MM__", f"{1000 * SPREAD:g}")
             .replace("__PHASE_STEP__", f"{PHASE_STEP:g}")
+            .replace("__RENDERER__", RENDERER_PATH.read_text(encoding="utf-8"))
             .replace("__DATA__", json.dumps(data).replace("</", "<\\/")))
 
 
@@ -204,19 +206,31 @@ def parse_args(argv):
     parser = argparse.ArgumentParser(prog="mesh_viewer.py", allow_abbrev=False,
                                      description="Write a page that plays the surface mesh of one person or a crowd.")
     parser.add_argument("--adult", action="store_true", help="state that every body is an adult (required)")
-    parser.add_argument("--people", type=count, default=DEFAULT_PEOPLE,
+    parser.add_argument("--people", type=count,
                         help=f"1 to {MAX_PEOPLE} (default {DEFAULT_PEOPLE}), laid out to fill the window")
+    parser.add_argument("--compare", action="store_true", help="export the experimental synchronized comparison")
+    parser.add_argument("--scenario", action="append", help="include a scenario in the comparison (repeatable)")
+    parser.add_argument("--profile", action="store_true", help="print comparison export timings as JSON")
     parser.add_argument("-o", "--output", type=Path, default=Path("mesh.html"))
     args = parser.parse_args(argv)
     if not args.adult:
         parser.error("--adult is required: the model is only for adult bodies")
-    if args.output.exists() and args.output.samefile(TEMPLATE_PATH):
-        parser.error(f"--output must not replace the page template {TEMPLATE_PATH.name}")
+    assets = (TEMPLATE_PATH, RENDERER_PATH, Path(__file__).with_name("mesh_compare.html"),
+              Path(__file__).with_name("mesh_compare.js"))
+    for asset in assets:
+        if args.output.exists() and args.output.samefile(asset):
+            parser.error(f"--output must not replace viewer source {asset.name}")
+    if not args.compare and (args.scenario or args.profile):
+        parser.error("--scenario and --profile require --compare")
+    if args.people is None:
+        args.people = 1 if args.compare else DEFAULT_PEOPLE
     return args
 
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.compare:
+        return compare(args)
     crowd = simulate(args.people, keep=LOOP_FRAMES + 1)
     seam = max(np.abs(frames[-LOOP_FRAMES - 1] - frames[-1]).max()
                for _, sides in crowd for _, frames in sides.values())
@@ -225,6 +239,29 @@ def main(argv=None):
     who = "person" if args.people == 1 else "people"
     print(f"wrote {args.output} ({len(text.encode('utf-8')) / 1e6:.2f} MB, {args.people} {who}, "
           f"loop seam {1000 * seam:.3f} mm)")
+    return 0
+
+
+def compare(args):
+    if not hasattr(naturust, "VertexMapAdvanced") or not hasattr(naturust, "drive_from_timed_poses"):
+        print("mesh_viewer.py: --compare requires the current NatuRust Python bindings", file=sys.stderr)
+        return 2
+    from mesh_compare import SCENARIOS, page as comparison_page
+
+    scenarios = tuple(dict.fromkeys(args.scenario or SCENARIOS))
+    if any(name not in SCENARIOS for name in scenarios):
+        print(f"mesh_viewer.py: --scenario must be one of {', '.join(SCENARIOS)}", file=sys.stderr)
+        return 2
+    try:
+        text, profile = comparison_page(args.people, scenarios)
+        args.output.write_text(text, encoding="utf-8")
+    except (ValueError, OSError) as error:
+        print(f"mesh_viewer.py: {error}", file=sys.stderr)
+        return 2
+    if args.profile:
+        print(json.dumps(profile, allow_nan=False))
+    else:
+        print(f"wrote {args.output} ({profile['bytes'] / 1e6:.2f} MB, up to {args.people} people)")
     return 0
 
 

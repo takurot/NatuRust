@@ -136,3 +136,72 @@ def test_mesh_can_play_stop_and_change_view(page, tmp_path, people):
     }))""")
     assert draws_per_frame == one_draw
     assert canvas.evaluate("canvas => canvas.getContext('webgl').getError()") == 0
+
+
+@pytest.mark.parametrize("people", [1, 100])
+def test_comparison_is_offline_and_shares_playback_and_camera(page, tmp_path, people):
+    page.add_init_script("""(() => {
+        window.comparisonDraws = 0;
+        const draw = WebGLRenderingContext.prototype.drawElements;
+        WebGLRenderingContext.prototype.drawElements = function (...args) {
+            draw.apply(this, args);
+            window.comparisonDraws++;
+        };
+    })()""")
+    scenarios = ("synthetic", "stop", "run-unseen") if people == 1 else ("synthetic",)
+    args = [part for scenario in scenarios for part in ("--scenario", scenario)]
+    page.goto(generate(tmp_path, "mesh_viewer", "--compare", "--people", str(people), *args))
+    expect(page.locator("#status")).to_contain_text(f"{people} {'person' if people == 1 else 'people'}")
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    page.wait_for_function("() => window.comparisonDraws > 0")
+    a = page.locator("#view-a")
+    b = page.locator("#view-b")
+    initial = [canvas.screenshot() for canvas in (a, b)]
+    before = page.evaluate("window.comparisonDraws")
+    after_browser_frames(page)
+    assert page.evaluate("window.comparisonDraws") == before
+
+    page.get_by_role("button", name="Next frame").click()
+    expect(page.locator("#frame")).to_have_value("1")
+    expect(page.locator("#pane-a")).to_have_attribute("data-frame", "1")
+    expect(page.locator("#pane-b")).to_have_attribute("data-frame", "1")
+    page.get_by_role("button", name="Previous frame").click()
+    expect(page.locator("#pane-b")).to_have_attribute("data-frame", "0")
+
+    box = a.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 65, y + 20)
+    page.mouse.up()
+    after_browser_frames(page)
+    assert b.screenshot() != initial[1]
+    page.get_by_role("button", name="Reset view").click()
+    after_browser_frames(page)
+    assert [canvas.screenshot() for canvas in (a, b)] == initial
+
+    page.get_by_label("Playback speed").select_option("0.5")
+    page.get_by_role("button", name="Play", exact=True).click()
+    page.wait_for_function("() => Number(document.getElementById('frame').value) > 0")
+    page.get_by_role("button", name="Pause", exact=True).click()
+    after_browser_frames(page)
+    before = page.evaluate("window.comparisonDraws")
+    after_browser_frames(page)
+    assert page.evaluate("window.comparisonDraws") == before
+    assert a.get_attribute("data-time-s") == b.get_attribute("data-time-s")
+    for canvas in (a, b):
+        assert canvas.evaluate("canvas => canvas.getContext('webgl').getError()") == 0
+
+    if people == 1:
+        page.get_by_label("Scenario", exact=True).select_option("stop")
+        expect(page.locator("#frame")).to_have_value("0")
+        expect(page.locator("#provenance")).to_have_text("Synthetic pose")
+        expect(page.locator("#trace-title")).to_contain_text("Stop response")
+        expect(page.locator("#metrics-a")).to_contain_text("N3 settling")
+        page.get_by_label("Comparison B", exact=True).select_option("input")
+        expect(page.locator("#pane-b")).to_have_attribute("data-variant", "input")
+        page.get_by_label("Scenario", exact=True).select_option("run-unseen")
+        expect(page.locator("#provenance")).to_have_text("Archived FEM and chest drive")
+        expect(page.get_by_label("FEM landmarks")).to_be_checked()
+        expect(page.get_by_label("Comparison B", exact=True).locator("option")).to_have_count(1)
+        expect(page.locator("#metrics-a")).to_contain_text("FEM RMSE")

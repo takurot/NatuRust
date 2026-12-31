@@ -25,10 +25,10 @@ fn main() -> Result<(), naturust::Error> {
     let mut stream = CausalDriveFilter::new(Some(8.0), limits)?;
     model.reset();
     let mut last = None;
+    let initial_step_s = 1.0 / 60.0;
     for sample in samples {
         if let Some(frame) = stream.push(sample)? {
-            // The first model call establishes the initial drive without advancing the model.
-            let dt = last.map_or(1.0 / 60.0, |t| frame.time_s - t);
+            let dt = last.map_or(initial_step_s, |t| frame.time_s - t);
             let displacement = model.step(dt, &frame.drive, 0.0)?;
             println!(
                 "causal {:.6} s N3 {:?} m",
