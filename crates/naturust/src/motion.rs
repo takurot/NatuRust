@@ -277,8 +277,10 @@ pub fn drive_from_timed_poses(
         (frame_span.round(), false)
     } else {
         let nearest_end_frame = frame_span.round();
-        let endpoint = first.t + nearest_end_frame / fps;
-        let aligned = (endpoint - last.t).abs() <= clock_slack(first.t, last.t, output_dt);
+        let end_offset = nearest_end_frame / fps;
+        let endpoint = first.t + end_offset;
+        let addition_scale = first.t.abs() + end_offset.abs();
+        let aligned = (endpoint - last.t).abs() <= clock_slack(addition_scale, last.t, output_dt);
         if aligned || endpoint < last.t {
             (nearest_end_frame + 1.0, aligned)
         } else {

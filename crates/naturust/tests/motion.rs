@@ -222,6 +222,10 @@ fn open_grid_snaps_aligned_endpoints_without_extrapolating() {
         assert_eq!(frames.len(), count);
         assert_eq!(frames.last().unwrap().time_s, time[2]);
     }
+    let frames = eval(&[-0.345, -0.245, -0.145, -0.045, 0.055, 0.155, 0.205], 20.0);
+    assert_eq!(frames.len(), 12);
+    assert_eq!(frames.last().unwrap().time_s, 0.205);
+
     let frames = eval(&[0.05, 0.10, 0.15 - 1e-8], 100.0);
     assert_eq!(frames.len(), 10);
     assert!(frames.last().unwrap().time_s < 0.15 - 1e-8);

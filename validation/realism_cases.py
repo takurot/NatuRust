@@ -4,12 +4,14 @@ import csv
 import hashlib
 import io
 import zipfile
+import zlib
 from dataclasses import dataclass
 from typing import Dict, Optional
 
 import numpy as np
 
 from .validate import AT_REST, CONDITIONS, DOUBTFUL, HERE, LAPS, PERIOD, POINTS, SwayModel
+from natupy import VOLUMES_ML
 
 DRIVE_HEADER = ["t", "fx", "fy", "fz", "wx", "wy", "wz", "ax", "ay", "az", "p"]
 POINT_HEADER = [f"{point}_{axis}_mm" for point in POINTS for axis in "xyz"]
@@ -111,7 +113,8 @@ def _dance_roles():
             if case_id in roles:
                 raise ValueError(f"dance_roles.csv: duplicate case {case_id}")
             roles[case_id] = row["role"]
-    if len(roles) != 36 or set(roles.values()) - {"fitted", "development", "unseen"}:
+    expected = {f"{volume:g}_{condition}_dance" for volume in VOLUMES_ML for condition in CONDITIONS}
+    if set(roles) != expected or set(roles.values()) - {"fitted", "development", "unseen"}:
         raise ValueError("dance_roles.csv: invalid case manifest")
     return roles
 
@@ -127,7 +130,7 @@ def _dance_case(case_id, volume, condition):
     try:
         with zipfile.ZipFile(path) as archive:
             data = archive.read(f"{volume:g}_{condition}.f32")
-    except (zipfile.BadZipFile, KeyError) as exc:
+    except (zipfile.BadZipFile, KeyError, EOFError, zlib.error) as exc:
         raise ValueError(f"{path}: could not read {case_id}: {exc}") from exc
     fem = np.frombuffer(data, dtype="<f4")
     frames = len(drive) - start

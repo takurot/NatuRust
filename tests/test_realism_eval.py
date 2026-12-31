@@ -1,4 +1,6 @@
 import json
+import struct
+import zipfile
 
 import numpy as np
 import pytest
@@ -286,3 +288,37 @@ def test_bad_dance_archive_is_a_validation_error(tmp_path, monkeypatch, archive_
 def test_bench_collector_rejects_non_numeric_or_missing_samples(sample):
     with pytest.raises(ValueError):
         summarise_samples(sample)
+
+
+def test_volume_alias_cannot_replace_another_manifest_case(tmp_path, monkeypatch):
+    from validation import realism_cases
+
+    source = realism_cases.HERE
+    roles = (source / "dance_roles.csv").read_text().splitlines()
+    roles[1] = "400.0,none,unseen"
+    (tmp_path / "dance_roles.csv").write_text("\n".join(roles) + "\n")
+    (tmp_path / "dance.csv").write_bytes((source / "dance.csv").read_bytes())
+    (tmp_path / "fem").mkdir()
+    (tmp_path / "fem/dance.zip").write_bytes((source / "fem/dance.zip").read_bytes())
+    monkeypatch.setattr(realism_cases, "HERE", tmp_path)
+    with pytest.raises(ValueError, match="case manifest"):
+        load_case("400.0_none_dance")
+
+
+def test_damaged_deflate_member_is_a_validation_error(tmp_path, monkeypatch):
+    from validation import realism_cases
+
+    source = realism_cases.HERE
+    for filename in ("dance_roles.csv", "dance.csv"):
+        (tmp_path / filename).write_bytes((source / filename).read_bytes())
+    (tmp_path / "fem").mkdir()
+    archive = tmp_path / "fem/dance.zip"
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as stream:
+        stream.writestr("400_none.f32", bytes(330 * 19 * 3 * 4))
+    contents = bytearray(archive.read_bytes())
+    name_length, extra_length = struct.unpack_from("<HH", contents, 26)
+    contents[30 + name_length + extra_length] = 0b111
+    archive.write_bytes(contents)
+    monkeypatch.setattr(realism_cases, "HERE", tmp_path)
+    with pytest.raises(ValueError, match=r"dance\.zip.*400_none_dance"):
+        load_case("400_none_dance")
