@@ -237,8 +237,8 @@ The release mesh benchmark with 10,000 vertices and 19,602 triangles completed
 with zero rejected frames on Apple M2. Median preprocessing time across
 10 samples was 1.33 ms for the Gaussian map and 26.69 ms for the constrained
 map. Over 50 frame samples, median mapping took 74.00 µs and 8.92 ms,
-respectively. This uses the benchmark's closed mesh and measures the map
-separately from playback.
+respectively. This uses an open planar grid and measures the map separately
+from playback.
 
 ```sh
 cargo run --locked --release -p naturust-bench --example mesh_advanced
