@@ -1,5 +1,3 @@
-"""Necessary pin-distance bounds for the viewer's edge-strain limit."""
-
 from heapq import heappop, heappush
 from typing import NamedTuple
 

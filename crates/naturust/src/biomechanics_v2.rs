@@ -1,4 +1,3 @@
-//! Experimental five-coordinate biomechanics with a selectable residual.
 use crate::dynamics::{DissipationBranch, DOF};
 use crate::model::{check_dt, check_input, flatten, validate_run_with};
 use crate::{Condition, Drive, Error, Options, Points, Side, SwayModel, Volume};

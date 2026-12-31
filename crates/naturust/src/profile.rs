@@ -1,4 +1,3 @@
-//! Experimental continuous-volume profiles using interpolation in the 19-point output space.
 use crate::model::{check_dt, check_input, check_tuning, flatten, validate_run};
 use crate::{Condition, Drive, Error, Options, Points, Side, SwayModel, Volume, VOLUMES_ML};
 

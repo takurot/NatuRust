@@ -26,7 +26,6 @@ SPLIT_ROLES = {"train": "fitted", "validation": "development", "test": "unseen"}
 
 
 def coefficient_audit():
-    """Verify the assembled V1 parameters and the stiffness near standing equilibrium."""
     binary = OUTPUT.read_bytes()
     if pack(DATA) != binary:
         raise ValueError("The V1 binary does not match its JSON sources.")

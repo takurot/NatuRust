@@ -1,5 +1,3 @@
-"""Registry behavior exercised through the dataset CLI."""
-
 import csv
 import hashlib
 import json

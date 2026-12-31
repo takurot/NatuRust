@@ -74,8 +74,7 @@ def eval_archive():
     }
 
 
-def participants(people, times):
-    """Assign deterministic, independent side configurations and arm tracks."""
+def synthetic_side_inputs(people, times):
     volumes = naturust.VOLUMES_ML
     for i in range(people):
         for side, index, fraction, phase in (
@@ -93,7 +92,7 @@ def participants(people, times):
 def run_playback(people, samples):
     source = synthetic_cases(60)["multi_axis"]
     times, drives = source.timestamps_s, source.drives
-    configs = list(participants(people, times))
+    configs = list(synthetic_side_inputs(people, times))
     models = {
         "v1_endpoint": [
             naturust.SwayModel(endpoint, condition, adult=True, side=side)

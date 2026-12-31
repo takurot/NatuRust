@@ -15,8 +15,7 @@ from tools import mesh_compare as viewer
 from tools.mesh_constraints import shortest_distances
 
 
-def open_weights(rig, fixed):
-    """Reproduce the open-grid interpolant so rejected trials have starting positions."""
+def geodesic_weights(rig, fixed):
     graph = [[] for _ in rig.vertices]
     for (a, b), length in zip(rig.edges, rig.edge_lengths):
         graph[a].append((b, length))
@@ -91,7 +90,7 @@ def evaluate():
                 sampled = viewer.simulate(rig, data, "v1")[shown]
                 original, diagnostics = viewer.constrained(rig, sampled)
                 accepted = np.array([not row["rejection"] for row in diagnostics])
-                offsets = open_weights(rig, fixed) @ sampled
+                offsets = geodesic_weights(rig, fixed) @ sampled
                 np.testing.assert_allclose(original[accepted], offsets[accepted], atol=1e-12)
                 impossible = rig.pin_bounds.conflicts(rig.vertices[rig.points] + sampled) > 0
                 if np.any(impossible & accepted):
