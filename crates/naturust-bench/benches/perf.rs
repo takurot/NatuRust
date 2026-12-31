@@ -1,5 +1,5 @@
 //! The timed targets of docs/SPEC.md 8.3, read by `tools/bench_ratio.py`:
-//! `step` (P1), `vertex_map_apply` (P5) and `crowd_1000` (P6).
+//! `step` (P1), `vertex_map_apply` (P5) and `crowd_1000` (P6). R1 also records `run`.
 
 #[path = "../../naturust/examples/support/crowd.rs"]
 mod crowd;
@@ -49,9 +49,13 @@ fn model() -> SwayModel {
     SwayModel::new(Volume::Ml400, Condition::None, true, Options::default()).expect("valid model")
 }
 
+fn inputs() -> [(Drive, f64); INPUTS] {
+    std::array::from_fn(|i| synthetic(i as f64 / 120.0))
+}
+
 /// P1: 400 mL `none`, the 160 inputs `synthetic(i / 120)` over and over, `dt = 1/60`.
 fn step(c: &mut Criterion) {
-    let inputs: Vec<(Drive, f64)> = (0..INPUTS).map(|i| synthetic(i as f64 / 120.0)).collect();
+    let inputs = inputs();
     let mut model = model();
     let mut i = 0;
     c.bench_function("step", |b| {
@@ -61,6 +65,22 @@ fn step(c: &mut Criterion) {
             model
                 .step(STEP_DT, black_box(drive), *arm)
                 .expect("valid input")
+        })
+    });
+}
+
+fn run(c: &mut Criterion) {
+    let inputs = inputs();
+    let drives = inputs.map(|(drive, _)| drive);
+    let arms = inputs.map(|(_, arm)| arm);
+    let mut model = model();
+    let mut out = [Points::from([[0.0; 3]; 19]); INPUTS];
+    c.bench_function("run", |b| {
+        b.iter(|| {
+            model
+                .run(STEP_DT, black_box(&drives), black_box(&arms), &mut out)
+                .expect("valid input");
+            black_box(&out);
         })
     });
 }
@@ -132,5 +152,5 @@ fn crowd_1000(c: &mut Criterion) {
     });
 }
 
-criterion_group!(benches, step, vertex_map_apply, crowd_1000);
+criterion_group!(benches, step, run, vertex_map_apply, crowd_1000);
 criterion_main!(benches);
