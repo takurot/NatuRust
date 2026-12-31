@@ -16,13 +16,14 @@ HERE = Path(__file__).resolve().parent
 if not __package__:
     sys.path.insert(0, str(HERE.parent))
 
-from validation.realism_cases import FRAME_RATE_GATE_RUNS, RATES_HZ, SOURCE_HZ
+from validation.realism_cases import FRAME_RATE_GATE_RUNS, RATES_HZ, SOURCE_HZ, load_archived_drive
 
 N3 = naturust.POINTS.index("N3")
 FREQUENCY_HZ = 2
 CUTOFF_HZ = 8
 IDENTITY = np.eye(3)
 PERIOD_S = 2 / 3
+ARCHIVED_RUN_FRAMES = 111
 
 
 def periodic_sample(ts, frames, target, period_s):
@@ -50,12 +51,9 @@ def phase_lag_ms(signal, time_s, reference, reference_s, frequency_hz):
 
 
 def archived_run():
-    raw = np.loadtxt(HERE / "run_unseen.csv", delimiter=",", skiprows=1)
+    raw, _ = load_archived_drive("run_unseen", ARCHIVED_RUN_FRAMES, PERIOD_S / ARCHIVED_RUN_FRAMES)
     ts, drive_and_arm = raw[:, 0], raw[:, 1:]
-    if raw.shape != (111, 11) or not np.isfinite(raw).all():
-        raise ValueError("run_unseen.csv must contain 111 finite t/drive/arm rows")
     native_hz = len(raw) / PERIOD_S
-    np.testing.assert_allclose(ts, np.arange(len(raw)) / native_hz, rtol=0, atol=1e-12)
     source_t = np.arange(round(PERIOD_S * SOURCE_HZ)) / SOURCE_HZ
     source = periodic_sample(ts, drive_and_arm, source_t, PERIOD_S)
     results = {}
@@ -163,6 +161,13 @@ def integration_response():
     return cases
 
 
+def local_rustc_version():
+    try:
+        return subprocess.check_output(["rustc", "--version"], text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def timing(samples):
     ts, pos, rotations = synthetic_poses(0.0)
 
@@ -179,20 +184,21 @@ def timing(samples):
     functions = {"legacy_240_rows": (legacy, 240), "offline_960_to_240_rows": (offline, 240),
                  "causal_960_pose_calls": (causal, 958)}
     measurements = {name: [] for name in functions}
-    for method, count in functions.values():
-        assert len(method()) == count
-    for _ in range(samples):
+    for trial in range(samples + 1):
         for name, (method, count) in functions.items():
             start = perf_counter_ns()
             output = method()
-            measurements[name].append((perf_counter_ns() - start) / 1e6)
+            elapsed_ms = (perf_counter_ns() - start) / 1e6
             if len(output) != count:
                 raise ValueError(f"unexpected output length for {name}")
+            del output
+            if trial > 0:
+                measurements[name].append(elapsed_ms)
     return {
         "samples": samples,
         "platform": platform.platform(),
         "python": platform.python_version(),
-        "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
+        "local_rustc": local_rustc_version(),
         "milliseconds": {
             name: {"median": float(np.median(values)), "p95": float(np.percentile(values, 95)),
                    "min": min(values), "max": max(values)}

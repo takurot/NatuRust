@@ -14,8 +14,10 @@ Arm swing has its own channel. Sample it on the same clock as the output drives.
 
 For offline input, supply at least three poses. The converter returns a uniform clock starting
 at the first timestamp. An open track ends at the last output clock tick inside the supplied
-pose interval. At either end it uses the nearest interior derivative estimate. A loop requires
-an explicit period covering a whole number of output frames. Omit the duplicate loop endpoint.
+pose interval. If rounding puts an aligned final tick next to the last pose timestamp, the
+converter uses the last pose timestamp. At either end it uses the nearest interior derivative
+estimate. A loop requires an explicit period covering a whole number of output frames.
+Omit the duplicate loop endpoint.
 The converter checks the interval across the seam for the same gap, translation speed, and
 rotation speed limits as any other interval. The seam must connect the same continuous motion.
 
@@ -125,7 +127,8 @@ input samples. The proposal remains a measurement in the validation tool.
 
 The tool measures Python wall time for complete conversion of a four-second synthetic track.
 In one 20-sample release-wheel run on Apple M2, CPython 3.11.2 and Rust 1.92.0, the median and
-p95 were 0.58 ms and 1.17 ms for legacy conversion of 240 poses, 2.20 ms and 4.19 ms for
-offline conversion of 960 poses to 240 drives, and 2.36 ms and 4.66 ms for 960 causal calls.
-These timings include Python argument and return conversion. The workloads differ by
-input size and call pattern.
+p95 were 0.45 ms and 0.45 ms for legacy conversion of 240 poses, 1.81 ms and 1.83 ms for
+offline conversion of 960 poses to 240 drives, and 1.97 ms and 1.99 ms for 960 causal calls.
+The respective observed ranges were 0.44 to 0.45 ms, 1.81 to 1.84 ms, and 1.97 to 2.06 ms.
+The timings include Python argument and return conversion. The workloads differ by input
+size and call pattern. The report records a local Rust version when the compiler is available.

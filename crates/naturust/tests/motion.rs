@@ -206,3 +206,78 @@ fn nominal_intervals_at_the_gap_limit_survive_timestamp_rounding() {
     assert_eq!(result[3].time_s, poses[3].time_s);
     assert_eq!(result[3].drive, Drive::AT_REST);
 }
+
+#[test]
+fn open_grid_snaps_aligned_endpoints_without_extrapolating() {
+    let eval = |times: &[f64], fps| {
+        let poses: Vec<_> = times.iter().map(|&t| pose(t, [0.0; 3], 0.0)).collect();
+        drive_from_timed_poses(&poses, fps, None, None, MotionLimits::default()).unwrap()
+    };
+    for (time, fps, count) in [
+        ([0.1, 0.2, 0.3], 10.0, 3),
+        ([0.05, 0.10, 0.15], 100.0, 11),
+        ([-0.19, -0.09, 0.01], 10.0, 3),
+    ] {
+        let frames = eval(&time, fps);
+        assert_eq!(frames.len(), count);
+        assert_eq!(frames.last().unwrap().time_s, time[2]);
+    }
+    let frames = eval(&[0.05, 0.10, 0.15 - 1e-8], 100.0);
+    assert_eq!(frames.len(), 10);
+    assert!(frames.last().unwrap().time_s < 0.15 - 1e-8);
+}
+
+#[test]
+fn nominal_megahertz_intervals_are_accepted_offline_and_causally() {
+    let poses = std::array::from_fn::<_, 5, _>(|i| pose(i as f64 / 1e6, [0.0; 3], 0.0));
+    let limits = MotionLimits::default();
+    let frames = drive_from_timed_poses(&poses, 1e6, None, None, limits).unwrap();
+    assert_eq!(frames.len(), poses.len());
+    let mut causal = CausalDriveFilter::new(None, limits).unwrap();
+    for sample in poses {
+        causal.push(sample).unwrap();
+    }
+    assert!(causal.push(pose(4.999e-6, [0.0; 3], 0.0)).is_err());
+    assert!(causal.push(poses[4]).is_err());
+}
+
+#[test]
+fn timestamp_rounding_preserves_inclusive_translation_and_rotation_limits() {
+    let limits = MotionLimits::default();
+    for (dt, linear, angular) in [(0.1, 20.0, 0.0), (0.05, 0.0, 40.0)] {
+        let times = [0.0, dt, dt * 2.0, dt * 3.0];
+        let poses = std::array::from_fn::<_, 4, _>(|i| {
+            pose(
+                times[i],
+                [i as f64 * dt * linear, 0.0, 0.0],
+                i as f64 * dt * angular,
+            )
+        });
+        assert!(drive_from_timed_poses(&poses, 1.0 / dt, None, None, limits).is_ok());
+        let mut causal = CausalDriveFilter::new(None, limits).unwrap();
+        for sample in poses {
+            causal.push(sample).unwrap();
+        }
+        let mut bad = poses;
+        bad[3].position_m[0] *= 1.001;
+        bad[3].rotation = yaw(3.003 * dt * angular);
+        assert!(drive_from_timed_poses(&bad, 1.0 / dt, None, None, limits).is_err());
+    }
+}
+
+#[test]
+fn same_clock_preserves_pose_derivatives_at_unix_scale_timestamps() {
+    let fps = 500_000.0;
+    let poses = std::array::from_fn::<_, 4, _>(|i| {
+        pose(
+            1_700_000_000.0 + i as f64 / fps,
+            [if i == 3 { 1e-11 } else { 0.0 }, 0.0, 0.0],
+            0.0,
+        )
+    });
+    let frames = drive_from_timed_poses(&poses, fps, None, None, MotionLimits::default()).unwrap();
+    assert_eq!(frames.len(), poses.len());
+    assert_eq!(frames[1].time_s, poses[1].time_s);
+    assert_eq!(frames[1].drive, Drive::AT_REST);
+    assert!(frames[2].drive.specific_force[0] < -1.0);
+}

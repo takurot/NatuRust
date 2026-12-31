@@ -93,21 +93,21 @@ struct Interval {
 
 impl Interval {
     fn new(a: Pose, b: Pose, dt: f64, limits: MotionLimits) -> Result<Self, Error> {
-        if !dt.is_finite() || dt < MIN_DT {
+        if !dt.is_finite() || dt < MIN_DT - clock_slack(a.t, b.t, MIN_DT) {
             return Err(invalid(
                 "timestamps must increase by at least 1 microsecond",
             ));
         }
-        let clock_slack = (f64::EPSILON * a.t.abs().max(b.t.abs())).min(limits.max_gap_s * 1e-4);
-        if dt > limits.max_gap_s + clock_slack {
+        if dt > limits.max_gap_s + clock_slack(a.t, b.t, limits.max_gap_s) {
             return Err(invalid("gap between poses exceeds max_gap_s"));
         }
         let velocity = std::array::from_fn(|i| (b.position[i] - a.position[i]) / dt);
-        if norm(velocity) > limits.max_speed_m_s {
+        let time_roundoff = clock_slack(a.t, b.t, dt) / dt;
+        if exceeds_speed(norm(velocity), limits.max_speed_m_s, time_roundoff) {
             return Err(invalid("translation exceeds max_speed_m_s"));
         }
         let omega = a.orientation.relative_to(b.orientation)?.map(|x| x / dt);
-        if norm(omega) > limits.max_angular_speed_rad_s {
+        if exceeds_speed(norm(omega), limits.max_angular_speed_rad_s, time_roundoff) {
             return Err(invalid("rotation exceeds max_angular_speed_rad_s"));
         }
         Ok(Self {
@@ -116,6 +116,14 @@ impl Interval {
             omega,
         })
     }
+}
+
+fn clock_slack(a: f64, b: f64, interval: f64) -> f64 {
+    (f64::EPSILON * a.abs().max(b.abs())).min(interval * 1e-4)
+}
+
+fn exceeds_speed(speed: f64, limit: f64, time_roundoff: f64) -> bool {
+    !speed.is_finite() || speed - limit > limit * (time_roundoff + 8.0 * f64::EPSILON)
 }
 
 fn positive_finite(value: f64) -> bool {
@@ -260,20 +268,21 @@ pub fn drive_from_timed_poses(
 
     let frame_span = loop_period_s.unwrap_or(duration) * fps;
     let tolerance = 32.0 * f64::EPSILON * frame_span;
-    let frames = if loop_period_s.is_some() {
+    let (frames, snap_endpoint) = if loop_period_s.is_some() {
         if (frame_span - frame_span.round()).abs() > tolerance {
             return Err(invalid(
                 "loop period must span a whole number of output frames",
             ));
         }
-        frame_span.round()
+        (frame_span.round(), false)
     } else {
         let nearest_end_frame = frame_span.round();
         let endpoint = first.t + nearest_end_frame / fps;
-        if endpoint <= last.t {
-            nearest_end_frame + 1.0
+        let aligned = (endpoint - last.t).abs() <= clock_slack(first.t, last.t, output_dt);
+        if aligned || endpoint < last.t {
+            (nearest_end_frame + 1.0, aligned)
         } else {
-            frame_span.floor() + 1.0
+            (nearest_end_frame, false)
         }
     };
     if !(3.0..=MAX_OUTPUT_FRAMES as f64).contains(&frames) {
@@ -294,23 +303,27 @@ pub fn drive_from_timed_poses(
         values
     };
 
+    let frames = frames as usize;
     let mut left = 0;
     let mut prev_t = None;
-    (0..frames as usize)
+    (0..frames)
         .map(|i| {
-            let offset = i as f64 / fps;
-            let t = first.t + offset;
+            let t = if snap_endpoint && i == frames - 1 {
+                last.t
+            } else {
+                first.t + i as f64 / fps
+            };
             if prev_t.is_some_and(|previous| t <= previous) {
                 return Err(invalid(
                     "output interval is too small for the absolute timestamp",
                 ));
             }
             prev_t = Some(t);
-            while left < n - 2 + usize::from(looped) && offset > poses[left + 1].t - first.t {
+            while left < n - 2 + usize::from(looped) && t > poses[left + 1].t {
                 left += 1;
             }
             let right = (left + 1) % n;
-            let ratio = ((offset - (poses[left].t - first.t)) / intervals[left].dt).clamp(0.0, 1.0);
+            let ratio = ((t - poses[left].t) / intervals[left].dt).clamp(0.0, 1.0);
             let interpolated =
                 std::array::from_fn(|k| (1.0 - ratio) * values[left][k] + ratio * values[right][k]);
             let orientation = poses[left]

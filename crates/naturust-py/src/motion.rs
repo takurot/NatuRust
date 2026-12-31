@@ -41,33 +41,29 @@ pub fn drive_from_timed_poses(
     max_speed_m_s: f64,
     max_angular_speed_rad_s: f64,
 ) -> PyResult<(Vec<f64>, Vec<DriveRow>)> {
-    let times = times_s
-        .try_iter()?
-        .map(|t| t?.extract())
-        .collect::<PyResult<Vec<_>>>()?;
-    let positions = positions
-        .try_iter()?
-        .map(|p| position(&p?))
-        .collect::<PyResult<Vec<_>>>()?;
-    let rotations = rotations
-        .try_iter()?
-        .map(|r| rotation(&r?))
-        .collect::<PyResult<Vec<_>>>()?;
-    if times.len() != positions.len() || times.len() != rotations.len() {
-        return Err(PyValueError::new_err(
-            "timestamps, positions and rotations must have equal lengths",
-        ));
+    let mut times = times_s.try_iter()?;
+    let mut positions = positions.try_iter()?;
+    let mut rotations = rotations.try_iter()?;
+    let mut samples = Vec::new();
+    loop {
+        match (
+            times.next().transpose()?,
+            positions.next().transpose()?,
+            rotations.next().transpose()?,
+        ) {
+            (None, None, None) => break,
+            (Some(t), Some(p), Some(r)) => samples.push(PoseSample {
+                time_s: t.extract()?,
+                position_m: position(&p)?,
+                rotation: rotation(&r)?,
+            }),
+            _ => {
+                return Err(PyValueError::new_err(
+                    "timestamps, positions and rotations must have equal lengths",
+                ));
+            }
+        }
     }
-    let samples = times
-        .into_iter()
-        .zip(positions)
-        .zip(rotations)
-        .map(|((time_s, position_m), rotation)| PoseSample {
-            time_s,
-            position_m,
-            rotation,
-        })
-        .collect::<Vec<_>>();
     let limits = limits(max_gap_s, max_speed_m_s, max_angular_speed_rad_s);
     let frames = times_s
         .py()
