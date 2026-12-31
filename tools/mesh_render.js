@@ -59,4 +59,3 @@ function cameraTransform({ centre, radius, halfWidth, halfHeight }, yaw, pitch, 
                                     0, 0, 2 * far * near / (near - far), 0]);
   return multiply(project, multiply(view, multiply(tilt, multiply(turn, move))));
 }
-

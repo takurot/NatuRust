@@ -212,3 +212,23 @@ benchmark plays the synthetic multiaxis case with the default constrained
 mesh in B. Browser callback timings include WebGL submission and page
 updates. FPS describes completed animation callbacks. The benchmark
 uses SwiftShader and does not report GPU execution time.
+
+One release run on an Apple M2 used Python 3.11.2, Rust 1.92.0, Chromium
+161, and SwiftShader at 1200 × 800. Five runs per mode alternated export
+order. Export time includes the Python process startup. FPS shows the
+median and observed range. Callback p95 is the median of each run's p95.
+
+| Mode | People | Export median | Drawn FPS | Callback p95 | HTML |
+|---|---:|---:|---:|---:|---:|
+| Legacy | 1 | 0.073 s | 60.0 (57.1–60.0) | 0.2 ms | 0.19 MB |
+| Legacy | 100 | 0.644 s | 18.6 (14.7–19.0) | 0.3 ms | 7.06 MB |
+| A/B, one scenario | 1 | 0.180 s | 32.5 (28.1–40.3) | 0.6 ms | 1.12 MB |
+| A/B, one scenario | 100 | 1.275 s | 8.1 (7.8–9.4) | 0.8 ms | 11.98 MB |
+
+The 100-person A/B export retained 6.28 MB of Rust mesh map storage.
+Its seven-scenario file was 78.97 MB in a separate run. The single-person
+synthetic walk, run, stop, and turn accepted every constrained frame.
+The archived unseen run rejected frames against the display constraints.
+Those frames show the last accepted mesh alongside the current landmarks
+in the charts. The comparison has two panes and extra plots. The FPS rows
+describe complete configurations on this machine.
