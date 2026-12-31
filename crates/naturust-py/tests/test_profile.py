@@ -68,6 +68,22 @@ def test_invalid_batch_does_not_advance_profile():
     np.testing.assert_array_equal(model.run(DT, DRIVES), expected)
 
 
+def test_overflow_drive_is_rejected_before_advancing_profile():
+    spec = naturust.BodyProfile(475, "bra")
+    model = naturust.ProfileModel(spec, adult=True)
+    model.step(DT, naturust.AT_REST)
+    extreme = np.array(naturust.AT_REST)
+    extreme[3] = 1e200
+    with pytest.raises(ValueError, match="drive"):
+        model.step(DT, extreme)
+    with pytest.raises(ValueError, match=r"frame 1.*drive"):
+        model.run(DT, [DRIVES[1], extreme], [0.5, 0.0])
+
+    control = naturust.ProfileModel(spec, adult=True)
+    control.step(DT, naturust.AT_REST)
+    np.testing.assert_array_equal(model.run(DT, DRIVES), control.run(DT, DRIVES))
+
+
 def test_profile_constructs_and_steps_without_numpy():
     script = """
 import sys

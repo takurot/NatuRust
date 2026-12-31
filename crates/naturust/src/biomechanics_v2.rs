@@ -1,14 +1,11 @@
 use crate::dynamics::{DissipationBranch, DOF};
-use crate::model::{check_dt, check_input, flatten, validate_run_with};
+use crate::model::{check_bounded_input, check_dt, check_input, flatten, validate_run_with};
 use crate::{Condition, Drive, Error, Options, Points, Side, SwayModel, Volume};
 
 /// Version of the experimental coefficient and residual contract.
 pub const V2_SCHEMA_VERSION: u32 = 1;
 
 const MAX_DT: f64 = 0.1;
-const DRIVE_LIMITS: [f64; 9] = [
-    100.0, 100.0, 100.0, 40.0, 40.0, 40.0, 1000.0, 1000.0, 1000.0,
-];
 
 /// Choose a readout residual or a passive branch. All modes use the same 19 surface points.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -141,18 +138,11 @@ impl BiomechanicsV2 {
     }
 
     fn validate_input(&self, d: &[f64; 9], arm: f64, frame: Option<usize>) -> Result<(), Error> {
-        check_input(d, arm, frame)?;
-        if !matches!(self.residual, Residual::V1)
-            && d.iter()
-                .zip(DRIVE_LIMITS)
-                .any(|(value, limit)| value.abs() > limit)
-        {
-            return Err(Error::InvalidStep {
-                frame,
-                reason: "drive outside the experimental limits",
-            });
+        if matches!(self.residual, Residual::V1) {
+            check_input(d, arm, frame)
+        } else {
+            check_bounded_input(d, arm, frame)
         }
-        Ok(())
     }
 
     fn advance(&mut self, dt: f64, d: [f64; 9], arm: f64) -> Points {

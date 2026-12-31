@@ -12,6 +12,9 @@ use crate::{
 const MAX_DT: f64 = 3600.0;
 const MAX_ARM: f64 = 1.00001;
 const FORCE_LAG: f64 = 0.015;
+const DRIVE_LIMITS: [f64; 9] = [
+    100.0, 100.0, 100.0, 40.0, 40.0, 40.0, 1000.0, 1000.0, 1000.0,
+];
 
 /// Displacement of 19 surface points on one breast of an adult body.
 ///
@@ -72,6 +75,25 @@ pub(crate) fn check_input(drive: &[f64; 9], arm: f64, frame: Option<usize>) -> R
     }
     if arm.abs() > MAX_ARM {
         return Err(Error::ArmOutOfRange { frame, value: arm });
+    }
+    Ok(())
+}
+
+pub(crate) fn check_bounded_input(
+    drive: &[f64; 9],
+    arm: f64,
+    frame: Option<usize>,
+) -> Result<(), Error> {
+    check_input(drive, arm, frame)?;
+    if drive
+        .iter()
+        .zip(DRIVE_LIMITS)
+        .any(|(value, limit)| value.abs() > limit)
+    {
+        return Err(Error::InvalidStep {
+            frame,
+            reason: "drive outside the experimental limits",
+        });
     }
     Ok(())
 }
@@ -187,6 +209,15 @@ impl SwayModel {
 
     pub(crate) fn advance(&mut self, dt: f64, d: [f64; 9], arm: f64) -> Points {
         self.advance_with::<true, _>(dt, d, arm, &mut ())
+    }
+
+    pub(crate) fn motion_is_finite(&self) -> bool {
+        self.dynamics
+            .z()
+            .iter()
+            .chain(self.dynamics.v())
+            .chain(&self.force)
+            .all(|x| x.is_finite())
     }
 
     pub(crate) fn advance_with<const HISTORY: bool, B: DissipationBranch>(

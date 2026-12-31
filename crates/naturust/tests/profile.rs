@@ -159,6 +159,120 @@ fn rejected_input_changes_neither_endpoint_nor_output() {
 }
 
 #[test]
+fn overflow_drive_is_rejected_before_advancing_a_profile() {
+    let mut model = ProfileModel::new(profile(475.0, Condition::Bra, Side::Left), true).unwrap();
+    model.step(DT, &Drive::AT_REST, 0.0).unwrap();
+    let mut control = model.clone();
+    let extreme = Drive {
+        angular_velocity: [1e200, 0.0, 0.0],
+        ..Drive::AT_REST
+    };
+    assert!(matches!(
+        model.step(DT, &extreme, 0.0),
+        Err(Error::InvalidStep { frame: None, .. })
+    ));
+
+    let original = [Points::from([[42.0; 3]; 19]); 2];
+    let mut out = original;
+    assert!(matches!(
+        model.run(DT, &[DRIVES[1], extreme], &[0.5, 0.0], &mut out),
+        Err(Error::InvalidStep { frame: Some(1), .. })
+    ));
+    assert_eq!(out, original);
+
+    for (drive, arm) in DRIVES.iter().zip(ARMS) {
+        assert_eq!(
+            model.step(DT, drive, arm).unwrap(),
+            control.step(DT, drive, arm).unwrap()
+        );
+    }
+}
+
+#[test]
+fn drive_limits_cover_each_channel_and_match_v1_at_the_boundary() {
+    let mut model = ProfileModel::new(profile(400.0, Condition::Bra, Side::Right), true).unwrap();
+    let mut control = SwayModel::new(
+        Volume::Ml400,
+        Condition::Bra,
+        true,
+        model.profile().options(),
+    )
+    .unwrap();
+    let boundary = Drive {
+        specific_force: [100.0, -100.0, 100.0],
+        angular_velocity: [-40.0, 40.0, -40.0],
+        angular_acceleration: [1000.0, -1000.0, 1000.0],
+    };
+    for invalid in [
+        Drive {
+            specific_force: [-100.1, 0.0, 0.0],
+            ..Drive::AT_REST
+        },
+        Drive {
+            angular_velocity: [0.0, 40.1, 0.0],
+            ..Drive::AT_REST
+        },
+        Drive {
+            angular_acceleration: [0.0, 0.0, -1000.1],
+            ..Drive::AT_REST
+        },
+    ] {
+        assert!(matches!(
+            model.step(DT, &invalid, 0.0),
+            Err(Error::InvalidStep { .. })
+        ));
+    }
+    for drive in [Drive::AT_REST, boundary, Drive::AT_REST] {
+        assert_eq!(
+            model.step(DT, &drive, 0.0).unwrap(),
+            control.step(DT, &drive, 0.0).unwrap()
+        );
+    }
+}
+
+#[test]
+fn in_range_drive_that_overflows_the_dynamics_rolls_back_the_batch() {
+    let profile = BodyProfile::new(
+        475.0,
+        Condition::None,
+        Options {
+            softness: 2.0,
+            damping: 0.25,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let mut model = ProfileModel::new(profile, true).unwrap();
+    model.step(DT, &Drive::AT_REST, 0.0).unwrap();
+    let mut control = model.clone();
+    let sustained = Drive {
+        specific_force: [100.0, -100.0, 100.0],
+        angular_velocity: [40.0, -40.0, 40.0],
+        angular_acceleration: [1000.0, -1000.0, 1000.0],
+    };
+    let sentinel = Points::from([[42.0; 3]; 19]);
+    let mut out = vec![sentinel; 300];
+    let result = model.run(0.1, &[sustained; 300], &[0.0; 300], &mut out);
+    assert!(
+        matches!(
+            result,
+            Err(Error::InvalidStep {
+                frame: Some(1..),
+                reason: "profile advance produced non-finite values"
+            })
+        ),
+        "{result:?}"
+    );
+    assert!(out.iter().all(|&points| points == sentinel));
+    for (drive, arm) in DRIVES.iter().zip(ARMS) {
+        assert_eq!(
+            model.step(DT, drive, arm).unwrap(),
+            control.step(DT, drive, arm).unwrap()
+        );
+    }
+}
+
+#[test]
 fn at_rest_and_reset_are_stable() {
     let mut model =
         ProfileModel::new(profile(820.5, Condition::Sports, Side::Right), true).unwrap();

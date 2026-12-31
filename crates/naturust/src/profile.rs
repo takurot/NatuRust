@@ -1,4 +1,4 @@
-use crate::model::{check_dt, check_input, check_tuning, flatten, validate_run};
+use crate::model::{check_bounded_input, check_dt, check_tuning, flatten, validate_run_with};
 use crate::{Condition, Drive, Error, Options, Points, Side, SwayModel, Volume, VOLUMES_ML};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -82,6 +82,9 @@ impl BodyProfile {
 }
 
 /// State of one side. Use two instances for independently configured left and right sides.
+///
+/// The absolute limits per drive component are 100 m/s², 40 rad/s and 1000 rad/s².
+/// An error leaves the state unchanged.
 #[derive(Debug, Clone)]
 pub struct ProfileModel {
     profile: BodyProfile,
@@ -142,11 +145,15 @@ impl ProfileModel {
     pub fn step(&mut self, dt: f64, drive: &Drive, arm: f64) -> Result<Points, Error> {
         let d = flatten(drive);
         check_dt(dt, None)?;
-        check_input(&d, arm, None)?;
-        Ok(self.advance(dt, d, arm))
+        check_bounded_input(&d, arm, None)?;
+        let mut next = self.clone();
+        let points = next.advance(dt, d, arm, None)?;
+        *self = next;
+        Ok(points)
     }
 
-    /// Advance all frames. A rejected input leaves the endpoint states and output buffer unchanged.
+    /// Validate the whole batch, then advance each frame until the first non-finite result.
+    /// An error identifies the invalid frame and preserves the endpoint states and output buffer.
     pub fn run(
         &mut self,
         dt: f64,
@@ -154,20 +161,46 @@ impl ProfileModel {
         arms: &[f64],
         out: &mut [Points],
     ) -> Result<(), Error> {
-        validate_run(dt, drives, arms, out.len())?;
-        for ((drive, &arm), points) in drives.iter().zip(arms).zip(out) {
-            *points = self.advance(dt, flatten(drive), arm);
+        validate_run_with(dt, drives, arms, out.len(), check_dt, check_bounded_input)?;
+        let mut next = self.clone();
+        let mut staged = Vec::with_capacity(out.len());
+        for (i, (drive, &arm)) in drives.iter().zip(arms).enumerate() {
+            staged.push(next.advance(dt, flatten(drive), arm, Some(i))?);
         }
+        out.copy_from_slice(&staged);
+        *self = next;
         Ok(())
     }
 
-    fn advance(&mut self, dt: f64, drive: [f64; 9], arm: f64) -> Points {
+    fn advance(
+        &mut self,
+        dt: f64,
+        drive: [f64; 9],
+        arm: f64,
+        frame: Option<usize>,
+    ) -> Result<Points, Error> {
         let lower = self.lower.advance(dt, drive, arm);
-        match &mut self.upper {
-            None => lower,
-            Some((upper, fraction)) => blend(&lower, &upper.advance(dt, drive, arm), *fraction),
+        let invalid = || Error::InvalidStep {
+            frame,
+            reason: "profile advance produced non-finite values",
+        };
+        if !self.lower.motion_is_finite() || !finite_points(&lower) {
+            return Err(invalid());
         }
+        if let Some((upper, fraction)) = &mut self.upper {
+            let upper_points = upper.advance(dt, drive, arm);
+            if !upper.motion_is_finite() || !finite_points(&upper_points) {
+                return Err(invalid());
+            }
+            let points = blend(&lower, &upper_points, *fraction);
+            return finite_points(&points).then_some(points).ok_or_else(invalid);
+        }
+        Ok(lower)
     }
+}
+
+fn finite_points(points: &Points) -> bool {
+    points.as_array().iter().flatten().all(|x| x.is_finite())
 }
 
 fn blend(lower: &Points, upper: &Points, t: f64) -> Points {

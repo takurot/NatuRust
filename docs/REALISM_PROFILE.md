@@ -12,7 +12,8 @@ Softness and damping keep the V1 ranges and retain their engineering meanings.
 The two endpoint models receive the same drive and the arm channel for that
 side. Their states evolve separately. The model blends their 19 thorax-frame
 displacements and standing points using the volume fraction between the endpoints.
-At a table volume it runs a single V1 model and returns the same values as V1.
+At a table volume it runs a single V1 model and returns the same values as V1
+for inputs in the profile's operating range.
 
 The standing shape uses the same landmark correspondence as the V1 table.
 Profiles describe a volume and support with the table's adult shape. Other
@@ -25,8 +26,16 @@ with volume. The slopes may change at table volumes.
 In Rust, construct a `BodyProfile::new(volume_ml, condition, options)`, then pass it
 to `ProfileModel::new(profile, true)` to confirm the body is adult. Use `step` for
 one frame or `run` with a caller-supplied output slice for a sequence. Use
-`reset` to start a new sequence at rest. The input checks apply before any
-endpoint state or Rust output buffer advances.
+`reset` to start a new sequence at rest. The absolute limits for each drive
+component are 100 m/s² for specific force, 40 rad/s for angular velocity and
+1000 rad/s² for angular acceleration. These are engineering limits. The step
+interval follows the V1 range and must be positive, finite and at most 3600 s.
+
+The model checks the full input batch before advancing either endpoint. It
+rejects any non-finite endpoint dynamics or displacement during playback,
+including overflow under sustained extreme drive. An error preserves the
+previous state and, in Rust, the caller's output buffer. Rust `run` uses one
+temporary displacement buffer to commit a batch after every frame succeeds.
 
 ```python
 from naturust import AT_REST, BodyProfile, ProfileModel
@@ -80,8 +89,8 @@ rendering run outside the timed regions.
 
 | People | V1 endpoint median (range) | Interpolated profile median (range) |
 | --- | ---: | ---: |
-| 1 | 1.45 ms (1.44–1.48) | 3.29 ms (3.28–3.35) |
-| 100 | 157.09 ms (154.91–257.03) | 347.78 ms (336.43–362.17) |
+| 1 | 1.57 ms (1.56–1.61) | 3.59 ms (3.48–3.95) |
+| 100 | 151.34 ms (151.30–151.76) | 340.19 ms (338.87–345.40) |
 
 These ranges are from one Apple M2 machine with CPython 3.11.2 and a release
 wheel built using Rust 1.92.0. Interpolated sides run two V1 endpoints, so
