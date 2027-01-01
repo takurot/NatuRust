@@ -187,3 +187,26 @@ def test_cli_preserves_existing_destination_of_unresolvable_symlink(tmp_path, mo
     assert "cannot resolve" in capsys.readouterr().err
     assert output.is_symlink() and not report.exists()
     assert keep.read_text(encoding="utf-8") == "keep me"
+
+
+@pytest.mark.parametrize("folder_is_html", [False, True])
+def test_cli_rejects_directory_before_changing_either_output(tmp_path, monkeypatch, capsys, folder_is_html):
+    from validation import realism_accad as accad
+
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    other = tmp_path / "other"
+    if not folder_is_html:
+        other.write_text("original", encoding="utf-8")
+    output, report = (folder, other) if folder_is_html else (other, folder)
+    monkeypatch.setattr(accad, "load_motions", lambda archive: ({}, {}))
+    monkeypatch.setattr(accad.viewer, "page", lambda *args, **kwargs: ("<body></body>", {}))
+    monkeypatch.setattr(accad, "visual_metrics", lambda html: {})
+    with pytest.raises(SystemExit) as error:
+        accad.main([str(tmp_path / "input.zip"), "-o", str(output), "--report", str(report)])
+    assert error.value.code == 2
+    assert "regular file" in capsys.readouterr().err
+    if folder_is_html:
+        assert not other.exists()
+    else:
+        assert other.read_text(encoding="utf-8") == "original"

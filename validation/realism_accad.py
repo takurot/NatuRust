@@ -2,11 +2,14 @@
 
 import argparse
 import base64
+from contextlib import ExitStack
 import gzip
 import hashlib
 from itertools import combinations
 import json
+import os
 from pathlib import Path
+import stat
 from tempfile import TemporaryDirectory
 import zipfile
 
@@ -276,22 +279,31 @@ def main(argv=None):
     encoded_report = json.dumps(report, indent=2, allow_nan=False) + "\n"
     created = []
     try:
-        for argument, destination in ((args.output, output), (args.report, report_path)):
-            try:
-                with destination.open("x", encoding="utf-8"):
+        with ExitStack() as stack:
+            streams = []
+            for argument, destination in ((args.output, output), (args.report, report_path)):
+                if destination.exists() and not destination.is_file():
+                    raise ValueError(f"output path must be a regular file: {argument}")
+                try:
+                    stream = stack.enter_context(destination.open("x+b"))
                     created.append(destination)
-            except FileExistsError:
-                pass
-            if not argument.exists() or not argument.samefile(destination):
-                raise ValueError(f"cannot resolve output path {argument}")
-        if output.samefile(report_path):
-            raise ValueError("HTML output and JSON report must be distinct files")
+                except FileExistsError:
+                    stream = stack.enter_context(destination.open("r+b"))
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError(f"output path must be a regular file: {argument}")
+                if not argument.exists() or not os.path.samestat(argument.stat(), info):
+                    raise ValueError(f"cannot resolve output path {argument}")
+                streams.append((stream, info))
+            if os.path.samestat(streams[0][1], streams[1][1]):
+                raise ValueError("HTML output and JSON report must be distinct files")
+            for (stream, _), content in zip(streams, (html, encoded_report)):
+                stream.write(content.encode("utf-8"))
+                stream.truncate()
     except (OSError, ValueError) as error:
         for path in created:
             path.unlink()
         parser.error(str(error))
-    args.output.write_bytes(html.encode("utf-8"))
-    args.report.write_text(encoded_report, encoding="utf-8")
 
 
 if __name__ == "__main__":
