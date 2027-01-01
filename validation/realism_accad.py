@@ -288,7 +288,8 @@ def main(argv=None):
                     stream = stack.enter_context(destination.open("x+b"))
                     created.append(destination)
                 except FileExistsError:
-                    stream = stack.enter_context(destination.open("r+b"))
+                    descriptor = os.open(destination, os.O_WRONLY | getattr(os, "O_BINARY", 0))
+                    stream = stack.enter_context(os.fdopen(descriptor, "wb"))
                 info = os.fstat(stream.fileno())
                 if not stat.S_ISREG(info.st_mode):
                     raise ValueError(f"output path must be a regular file: {argument}")
