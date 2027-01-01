@@ -248,7 +248,7 @@ function readout(variant, frame, people, traceSurface) {
   for (const [key, name] of [["inverted_triangles", "inversions"], ["penetrating_vertices", "penetrations"],
                               ["self_intersections", "intersections"]])
     if (Number.isFinite(diagnostic[key])) geometry.push(diagnostic[key] + " " + name);
-  if (geometry.length && traceSurface && !diagnostic.status && variant.first_rejections[frame][0])
+  if (geometry.length && !diagnostic.status && variant.first_rejections[frame][0])
     result.push("Rejected candidate (L) · " + geometry.join(" · "));
   else
     result.push(...geometry);

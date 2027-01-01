@@ -193,6 +193,9 @@ impl MeshTracker {
                 .zip(&self.last.positions)
                 .map(|(&target, &previous)| add(previous, mul(sub(target, previous), scaled)))
                 .collect();
+            if positions == frame.positions {
+                return (Some(frame), MeshTrackingStatus::Exact, false);
+            }
             if positions == self.last.positions {
                 break;
             }
@@ -208,6 +211,9 @@ impl MeshTracker {
             cap,
             distance,
         ) {
+            if valid.positions == frame.positions {
+                return (Some(frame), MeshTrackingStatus::Exact, false);
+            }
             let status = self.recovery_status(&valid, &frame, MeshTrackingStatus::Partial);
             return (Some(valid), status, true);
         }

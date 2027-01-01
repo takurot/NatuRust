@@ -391,3 +391,53 @@ fn a_free_vertex_recovery_with_matching_landmarks_stays_capped_and_exact() {
 
     panic!("fixture never reached a capped free-vertex transition");
 }
+
+#[test]
+fn small_tangential_updates_can_make_enough_aggregate_progress() {
+    let (map, rest, landmarks) = grid();
+    let mut tracker = MeshTracker::new(map, None).unwrap();
+    let mut motion = [[0.0; 3]; 19];
+    motion[0][2] = -0.0015;
+    motion[9][0] = 0.0015;
+    motion[18][0] = 0.0015;
+    let tracked = tracker.step(&Points::from(motion)).unwrap();
+    assert_eq!(tracked.status, MeshTrackingStatus::Partial);
+    assert!(tracked.frame.positions[landmarks[9]][0] > rest[landmarks[9]][0]);
+    assert!(tracked.frame.positions[landmarks[18]][0] > rest[landmarks[18]][0]);
+}
+
+#[test]
+fn a_rounded_recovery_step_that_reaches_the_target_clears_the_cap() {
+    let mut rest = [[0.0, 0.0, 0.1]; 19];
+    for (i, point) in rest[1..].iter_mut().enumerate() {
+        let angle = f64::from(i as u32) * std::f64::consts::TAU / 18.0;
+        *point = [0.1 * angle.cos(), 0.1 * angle.sin(), 0.1];
+    }
+    let triangles = std::array::from_fn::<_, 18, _>(|i| [0, i + 1, (i + 1) % 18 + 1]);
+    let map = VertexMapAdvanced::new(
+        &rest,
+        &triangles,
+        &[false; 19],
+        std::array::from_fn(|i| i),
+        AdvancedMeshOptions {
+            collision_plane: Some([0.0, 0.0, 1.0, 0.1]),
+            ..AdvancedMeshOptions::default()
+        },
+    )
+    .unwrap();
+    let mut tracker = MeshTracker::new(Arc::new(map), Some(0.001)).unwrap();
+    let held = tracker
+        .step(&Points::from([[0.0, 0.0, -0.01]; 19]))
+        .unwrap();
+    assert_eq!(held.status, MeshTrackingStatus::Held);
+    let reached = tracker
+        .step(&Points::from([[0.0, 0.0, 0.001]; 19]))
+        .unwrap();
+    assert_eq!(reached.status, MeshTrackingStatus::Exact);
+    assert!(!reached.recovery_limited);
+    let ordinary = tracker
+        .step(&Points::from([[0.0, 0.0, 0.003]; 19]))
+        .unwrap();
+    assert_eq!(ordinary.status, MeshTrackingStatus::Exact);
+    assert!(!ordinary.recovery_limited);
+}

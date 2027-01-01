@@ -264,8 +264,8 @@ def main(argv=None):
         '<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. '
         'Thorax poses and arm angles derived from the Female 1 Running clips C2 and C11.</p>'
     )
-    args.output.write_text(html.replace("</body>", credit + "</body>"), encoding="utf-8")
-    profile["bytes"] = args.output.stat().st_size
+    html = html.replace("</body>", credit + "</body>")
+    profile["bytes"] = len(html.encode("utf-8"))
     report = {
         "source": {"url": SOURCE, "sha256": SHA256, "license": "CC BY 3.0"},
         "inputs": inputs,
@@ -273,7 +273,19 @@ def main(argv=None):
         "profile": profile,
         "visual_metrics": visual_metrics(html),
     }
-    args.report.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    encoded_report = json.dumps(report, indent=2, allow_nan=False) + "\n"
+    created = False
+    try:
+        with args.output.open("x", encoding="utf-8"):
+            created = True
+    except FileExistsError:
+        pass
+    if args.report.exists() and args.output.samefile(args.report):
+        if created:
+            args.output.unlink()
+        parser.error("HTML output and JSON report must be distinct files")
+    args.output.write_bytes(html.encode("utf-8"))
+    args.report.write_text(encoded_report, encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -126,3 +126,21 @@ def test_cli_rejects_writing_html_over_input_archive(tmp_path, capsys):
     assert error.value.code == 2
     assert "must be distinct" in capsys.readouterr().err
     assert archive.read_bytes() == b"original"
+
+
+def test_cli_checks_case_aliases_after_creating_output(tmp_path, monkeypatch, capsys):
+    from validation import realism_accad as accad
+
+    probe = tmp_path / "CaseProbe"
+    probe.touch()
+    if not (tmp_path / "caseprobe").exists():
+        pytest.skip("requires a case-insensitive filesystem")
+    monkeypatch.setattr(accad, "load_motions", lambda archive: ({}, {}))
+    monkeypatch.setattr(accad.viewer, "page", lambda *args, **kwargs: ("<body></body>", {}))
+    monkeypatch.setattr(accad, "visual_metrics", lambda html: {})
+    output, report = tmp_path / "compare.html", tmp_path / "COMPARE.html"
+    with pytest.raises(SystemExit) as error:
+        accad.main([str(tmp_path / "capture.zip"), "-o", str(output), "--report", str(report)])
+    assert error.value.code == 2
+    assert "must be distinct" in capsys.readouterr().err
+    assert not output.exists() and not report.exists()

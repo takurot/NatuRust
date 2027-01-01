@@ -52,7 +52,7 @@ impl Workspace {
         }
 
         for factor in [0.5, 0.25] {
-            if factor * initial.worst < MIN_PROGRESS_M {
+            if factor * initial.total < MIN_PROGRESS_M {
                 break;
             }
             let projected = self.project(map, last, remaining.map(|delta| mul(delta, factor)));
