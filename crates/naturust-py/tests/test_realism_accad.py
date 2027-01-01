@@ -144,3 +144,22 @@ def test_cli_checks_case_aliases_after_creating_output(tmp_path, monkeypatch, ca
     assert error.value.code == 2
     assert "must be distinct" in capsys.readouterr().err
     assert not output.exists() and not report.exists()
+
+
+def test_cli_writes_to_distinct_target_of_a_dangling_output_symlink(tmp_path, monkeypatch):
+    from validation import realism_accad as accad
+
+    target, report = tmp_path / "compare.html", tmp_path / "audit.json"
+    output = tmp_path / "link.html"
+    try:
+        output.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks require OS permission")
+    report.write_text("old report", encoding="utf-8")
+    monkeypatch.setattr(accad, "load_motions", lambda archive: ({}, {}))
+    monkeypatch.setattr(accad.viewer, "page", lambda *args, **kwargs: ("<body></body>", {}))
+    monkeypatch.setattr(accad, "visual_metrics", lambda html: {})
+    accad.main([str(tmp_path / "capture.zip"), "-o", str(output), "--report", str(report)])
+    assert output.is_symlink()
+    assert "Open Motion Project" in target.read_text(encoding="utf-8")
+    assert '"visual_metrics": {}' in report.read_text(encoding="utf-8")

@@ -211,9 +211,6 @@ impl MeshTracker {
             cap,
             distance,
         ) {
-            if valid.positions == frame.positions {
-                return (Some(frame), MeshTrackingStatus::Exact, false);
-            }
             let status = self.recovery_status(&valid, &frame, MeshTrackingStatus::Partial);
             return (Some(valid), status, true);
         }

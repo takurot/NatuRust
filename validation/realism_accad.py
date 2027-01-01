@@ -246,13 +246,13 @@ def main(argv=None):
     parser.add_argument("--recovery-step-mm", type=float, help="optional per-frame recovery move limit")
     args = parser.parse_args(argv)
     try:
-        for first, second in combinations((args.archive, args.output, args.report), 2):
-            if (first.resolve() == second.resolve()
-                    or (first.exists() and second.exists() and first.samefile(second))):
+        archive, output, report_path = (path.resolve() for path in (args.archive, args.output, args.report))
+        for first, second in combinations((archive, output, report_path), 2):
+            if first == second or (first.exists() and second.exists() and first.samefile(second)):
                 parser.error("archive, HTML output and JSON report must be distinct files")
     except (OSError, RuntimeError) as error:
         parser.error(str(error))
-    motions, inputs = load_motions(args.archive)
+    motions, inputs = load_motions(archive)
     limit = None if args.recovery_step_mm is None else args.recovery_step_mm / 1000
     html, profile = viewer.page(100, tuple(TRIALS), motions=motions,
                                 scenario_labels={key: label for key, (_, label) in TRIALS.items()},
@@ -276,16 +276,16 @@ def main(argv=None):
     encoded_report = json.dumps(report, indent=2, allow_nan=False) + "\n"
     created = False
     try:
-        with args.output.open("x", encoding="utf-8"):
+        with output.open("x", encoding="utf-8"):
             created = True
     except FileExistsError:
         pass
-    if args.report.exists() and args.output.samefile(args.report):
+    if report_path.exists() and output.samefile(report_path):
         if created:
-            args.output.unlink()
+            output.unlink()
         parser.error("HTML output and JSON report must be distinct files")
-    args.output.write_bytes(html.encode("utf-8"))
-    args.report.write_text(encoded_report, encoding="utf-8")
+    output.write_bytes(html.encode("utf-8"))
+    report_path.write_text(encoded_report, encoding="utf-8")
 
 
 if __name__ == "__main__":
