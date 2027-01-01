@@ -163,3 +163,27 @@ def test_cli_writes_to_distinct_target_of_a_dangling_output_symlink(tmp_path, mo
     assert output.is_symlink()
     assert "Open Motion Project" in target.read_text(encoding="utf-8")
     assert '"visual_metrics": {}' in report.read_text(encoding="utf-8")
+
+
+def test_cli_preserves_existing_destination_of_unresolvable_symlink(tmp_path, monkeypatch, capsys):
+    from validation import realism_accad as accad
+
+    keep = tmp_path / "keep.html"
+    keep.write_text("keep me", encoding="utf-8")
+    output = tmp_path / "link.html"
+    try:
+        output.symlink_to("missing/../keep.html")
+    except OSError:
+        pytest.skip("symlinks require OS permission")
+    if output.exists():
+        pytest.skip("filesystem resolves the intermediate missing component")
+    monkeypatch.setattr(accad, "load_motions", lambda archive: ({}, {}))
+    monkeypatch.setattr(accad.viewer, "page", lambda *args, **kwargs: ("<body></body>", {}))
+    monkeypatch.setattr(accad, "visual_metrics", lambda html: {})
+    report = tmp_path / "audit.json"
+    with pytest.raises(SystemExit) as error:
+        accad.main([str(tmp_path / "capture.zip"), "-o", str(output), "--report", str(report)])
+    assert error.value.code == 2
+    assert "cannot resolve" in capsys.readouterr().err
+    assert output.is_symlink() and not report.exists()
+    assert keep.read_text(encoding="utf-8") == "keep me"

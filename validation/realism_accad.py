@@ -274,18 +274,24 @@ def main(argv=None):
         "visual_metrics": visual_metrics(html),
     }
     encoded_report = json.dumps(report, indent=2, allow_nan=False) + "\n"
-    created = False
+    created = []
     try:
-        with output.open("x", encoding="utf-8"):
-            created = True
-    except FileExistsError:
-        pass
-    if report_path.exists() and output.samefile(report_path):
-        if created:
-            output.unlink()
-        parser.error("HTML output and JSON report must be distinct files")
-    output.write_bytes(html.encode("utf-8"))
-    report_path.write_text(encoded_report, encoding="utf-8")
+        for argument, destination in ((args.output, output), (args.report, report_path)):
+            try:
+                with destination.open("x", encoding="utf-8"):
+                    created.append(destination)
+            except FileExistsError:
+                pass
+            if not argument.exists() or not argument.samefile(destination):
+                raise ValueError(f"cannot resolve output path {argument}")
+        if output.samefile(report_path):
+            raise ValueError("HTML output and JSON report must be distinct files")
+    except (OSError, ValueError) as error:
+        for path in created:
+            path.unlink()
+        parser.error(str(error))
+    args.output.write_bytes(html.encode("utf-8"))
+    args.report.write_text(encoded_report, encoding="utf-8")
 
 
 if __name__ == "__main__":
