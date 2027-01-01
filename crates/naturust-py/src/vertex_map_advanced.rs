@@ -1,4 +1,9 @@
-use naturust::{AdvancedMeshOptions, MeshDiagnostics, MeshMapError};
+use std::sync::Arc;
+
+use naturust::{
+    AdvancedMeshFrame, AdvancedMeshOptions, MeshDiagnostics, MeshMapError,
+    MeshPinDistanceViolation, MeshTrackingStatus,
+};
 use numpy::PyArrayDyn;
 use pyo3::create_exception;
 use pyo3::exceptions::PyValueError;
@@ -23,7 +28,7 @@ type MeshFrame<'py> = (
 /// Experimental topology-aware deformation of a triangular surface in chest coordinates.
 #[pyclass(module = "naturust", frozen)]
 pub struct VertexMapAdvanced {
-    inner: naturust::VertexMapAdvanced,
+    inner: Arc<naturust::VertexMapAdvanced>,
 }
 
 #[pymethods]
@@ -79,7 +84,9 @@ impl VertexMapAdvanced {
                 naturust::VertexMapAdvanced::new(&vertices, &triangles, &fixed, landmarks, options)
             })
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        Ok(Self { inner })
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
     }
 
     fn __len__(&self) -> usize {
@@ -102,13 +109,96 @@ impl VertexMapAdvanced {
         let frame = py
             .detach(|| self.inner.apply(&displacement))
             .map_err(|error| frame_error(py, error))?;
-        let len = self.inner.len();
-        Ok((
-            arrays::new_array(py, frame.positions.into_flattened(), [len, 3])?,
-            arrays::new_array(py, frame.normals.into_flattened(), [len, 3])?,
-            diagnostics_dict(py, frame.diagnostics)?,
-        ))
+        frame_arrays(py, frame)
     }
+
+    /// Create an independent playback tracker sharing this mesh's static geometry.
+    #[pyo3(signature = (*, max_recovery_step_m = None))]
+    fn tracker(&self, py: Python<'_>, max_recovery_step_m: Option<Float>) -> PyResult<MeshTracker> {
+        let map = Arc::clone(&self.inner);
+        let inner = py
+            .detach(|| naturust::MeshTracker::new(map, max_recovery_step_m.map(|step| step.0)))
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        Ok(MeshTracker { inner })
+    }
+}
+
+/// Stateful display-mesh fallback for a sequence of landmark displacements.
+#[pyclass(module = "naturust")]
+pub struct MeshTracker {
+    inner: naturust::MeshTracker,
+}
+
+#[pymethods]
+impl MeshTracker {
+    /// Return mesh positions, normals and diagnostics including the playback status.
+    fn step<'py>(
+        &mut self,
+        py: Python<'py>,
+        displacement: &Bound<'py, PyAny>,
+    ) -> PyResult<MeshFrame<'py>> {
+        let displacement = arrays::points(displacement, "displacement")?;
+        let tracked = py
+            .detach(|| self.inner.step(&displacement))
+            .map_err(|error| frame_error(py, error))?;
+        let status = match tracked.status {
+            MeshTrackingStatus::Exact => "exact",
+            MeshTrackingStatus::Partial => "partial",
+            MeshTrackingStatus::Held => "held",
+        };
+        let output = frame_arrays(py, tracked.frame)?;
+        output.2.set_item("status", status)?;
+        output.2.set_item(
+            "rejection",
+            tracked.rejection.map(|violation| violation.to_string()),
+        )?;
+        output
+            .2
+            .set_item("incompatible_pins", tracked.incompatible_pins)?;
+        output
+            .2
+            .set_item("recovery_limited", tracked.recovery_limited)?;
+        let pins = PyDict::new(py);
+        pins.set_item(
+            "stretch",
+            pin_distance_dict(py, tracked.pin_conflicts.stretch)?,
+        )?;
+        pins.set_item(
+            "compression",
+            pin_distance_dict(py, tracked.pin_conflicts.compression)?,
+        )?;
+        pins.set_item("plane_vertex", tracked.pin_conflicts.plane_vertex)?;
+        output.2.set_item("pin_conflicts", pins)?;
+        Ok(output)
+    }
+
+    /// Reset the playback sequence to the static mesh.
+    fn reset(&mut self, py: Python<'_>) {
+        py.detach(|| self.inner.reset());
+    }
+}
+
+fn pin_distance_dict(
+    py: Python<'_>,
+    conflict: Option<MeshPinDistanceViolation>,
+) -> PyResult<Option<Bound<'_, PyDict>>> {
+    let Some(conflict) = conflict else {
+        return Ok(None);
+    };
+    let out = PyDict::new(py);
+    out.set_item("vertices", (conflict.vertices[0], conflict.vertices[1]))?;
+    out.set_item("distance_m", conflict.distance_m)?;
+    out.set_item("limit_m", conflict.limit_m)?;
+    Ok(Some(out))
+}
+
+fn frame_arrays(py: Python<'_>, frame: AdvancedMeshFrame) -> PyResult<MeshFrame<'_>> {
+    let len = frame.positions.len();
+    Ok((
+        arrays::new_array(py, frame.positions.into_flattened(), [len, 3])?,
+        arrays::new_array(py, frame.normals.into_flattened(), [len, 3])?,
+        diagnostics_dict(py, frame.diagnostics)?,
+    ))
 }
 
 fn array_values<'py>(

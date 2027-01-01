@@ -227,3 +227,58 @@ def test_experimental_v2_viewer_runs_the_same_archived_drive(tmp_path):
     assert np.asarray(physics["score_landmarks_m"]) == pytest.approx(expected, abs=1e-12)
     assert physics["score_landmarks_m"] != case["variants"]["v1"]["score_landmarks_m"]
     assert physics["rejections"] == case["variants"]["v1"]["rejections"]
+
+
+def test_repair_comparison_reports_display_holds_and_full_target_misses(tmp_path):
+    done, output = generate(tmp_path, "--adult", "--mesh-repair", "--mesh-recovery-step-mm", "60",
+                            "--scenario", "run-unseen", "--profile")
+    assert done.returncode == 0, done.stderr
+    _, data = payloads(output)
+    case = data["scenarios"]["run-unseen"]
+    repair = case["variants"]["repair"]
+    assert repair["source"] == case["variants"]["mesh"]["source"]
+    assert repair["landmarks_m"] == case["variants"]["mesh"]["landmarks_m"]
+    encoded = gzip.decompress(base64.b64decode(repair["statuses"]))
+    statuses = np.frombuffer(encoded, dtype="<i2").reshape(len(data["models"]), len(case["time_s"]), 2)
+    recovery = np.frombuffer(gzip.decompress(base64.b64decode(repair["recovery_limited"])), dtype="<i2")
+    assert len(recovery) == statuses.size
+    assert set(recovery) <= {0, 1}
+    holds = int(np.count_nonzero(statuses == 2))
+    partial = int(np.count_nonzero(statuses == 1))
+    assert partial > 0
+    profile = json.loads(done.stdout)
+    assert profile["rejected_side_frames"]["run-unseen"]["repair"] == holds
+    assert profile["partial_side_frames"]["run-unseen"]["repair"] == partial
+    assert profile["full_target_missed_side_frames"]["run-unseen"]["repair"] == holds + partial
+    interval = profile["longest_full_target_missed_intervals"]["run-unseen"]["repair"]
+    assert interval["frames"] == profile["max_consecutive_full_target_missed_frames"]["run-unseen"]["repair"]
+    assert interval["last_display_frame"] - interval["first_display_frame"] + 1 == interval["frames"]
+    assert interval["side"] in ("L", "R")
+    categories = profile["pin_conflict_side_frames_by_category"]["run-unseen"]["repair"]
+    assert set(categories) == {"stretch", "compression", "plane_vertex"}
+
+
+def test_repair_archived_run_recovers_left_run_but_right_run_is_incompatible():
+    from tools import mesh_compare as compare
+
+    data = compare.motion("run-unseen")
+    shown = compare.shown_frames(data.timestamps_s, data.score_from)
+    left = compare.setup(984.55, "none", "L", compare.COARSE)
+    right = compare.setup(984.55, "none", "R", compare.COARSE)
+    left_motion = compare.simulate(left, data, "v1")[shown]
+    _, original = compare.constrained(left, left_motion)
+    assert all(frame["rejection"] for frame in original[9:20])
+    _, repaired = compare.tracked(left, left_motion, None)
+    assert compare.longest_hold(frame["status"] != "exact" for frame in repaired[9:20]) <= 4
+
+    right_motion = compare.simulate(right, data, "v1")[shown]
+    _, right_frames = compare.tracked(right, right_motion, None)
+    assert all(frame["status"] != "exact" and frame["incompatible_pins"] for frame in right_frames[10:17])
+    assert any(frame["pin_conflicts"]["compression"] is not None for frame in right_frames[10:17])
+
+
+def test_mesh_recovery_limit_requires_repair_mode(tmp_path):
+    done, output = generate(tmp_path, "--adult", "--mesh-recovery-step-mm", "60")
+    assert done.returncode == 2
+    assert "--mesh-recovery-step-mm requires --mesh-repair" in done.stderr
+    assert not output.exists()

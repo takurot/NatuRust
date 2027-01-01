@@ -1,9 +1,11 @@
 use std::hint::black_box;
 use std::mem::{size_of, size_of_val};
+use std::sync::Arc;
 use std::time::Instant;
 
 use naturust::{
-    AdvancedMeshOptions, Point, Points, VertexMap, VertexMapAdvanced, VertexMapOptions,
+    AdvancedMeshOptions, MeshTracker, MeshTrackingStatus, Point, Points, VertexMap,
+    VertexMapAdvanced, VertexMapOptions,
 };
 
 const WIDTH: usize = 100;
@@ -65,7 +67,7 @@ fn main() {
     };
 
     let v1 = gaussian();
-    let constrained = advanced();
+    let constrained = Arc::new(advanced());
     let [mut v1_prep, mut advanced_prep, mut v1_frame, mut advanced_frame] =
         std::array::from_fn(|_| Vec::new());
     for _ in 0..PREP_SAMPLES {
@@ -95,6 +97,35 @@ fn main() {
         check += black_box(accepted.positions[landmarks[4]][2]) + gaussian_z;
     }
     assert!(check.is_finite() && check > 0.0);
+    let mut tracked_prep = Vec::new();
+    let mut tracked_frame = Vec::new();
+    let mut tracked_fallback = Vec::new();
+    for _ in 0..PREP_SAMPLES {
+        black_box(micros(&mut tracked_prep, || {
+            MeshTracker::new(Arc::clone(&constrained), Some(0.06)).expect("tracker")
+        }));
+    }
+    let mut tracker = MeshTracker::new(Arc::clone(&constrained), Some(0.06)).expect("tracker");
+    let mut partial = 0;
+    for frame in 0..FRAME_SAMPLES {
+        tracker.reset();
+        let displacement = Points::from([[0.0, 0.0, 0.0004 + 0.0001 * (frame as f64).sin()]; 19]);
+        let exact = micros(&mut tracked_frame, || {
+            tracker.step(black_box(&displacement))
+        })
+        .expect("tracked normal frame");
+        assert_eq!(exact.status, MeshTrackingStatus::Exact);
+        let mut infeasible = [[0.0, 0.0, 0.0004]; 19];
+        infeasible[0][0] = 0.20;
+        let requested = Points::from(infeasible);
+        let fallback = micros(&mut tracked_fallback, || {
+            tracker.step(black_box(&requested))
+        })
+        .expect("tracked fallback frame");
+        assert_ne!(fallback.status, MeshTrackingStatus::Exact);
+        assert_eq!(fallback.frame.diagnostics.self_intersections, Some(0));
+        partial += usize::from(fallback.status == MeshTrackingStatus::Partial);
+    }
 
     let v1_bytes = size_of_val(&v1)
         + (v1.len() + 1) * size_of::<usize>()
@@ -109,6 +140,13 @@ fn main() {
     report("advanced", "preprocess", &mut advanced_prep);
     report("v1", "frame", &mut v1_frame);
     report("advanced", "frame", &mut advanced_frame);
+    report("tracked", "preprocess", &mut tracked_prep);
+    report("tracked", "frame", &mut tracked_frame);
+    report("tracked", "fallback", &mut tracked_fallback);
+    println!(
+        "tracked_partial={partial} tracked_held={}",
+        FRAME_SAMPLES - partial
+    );
     println!(
         "v1_map_bytes={v1_bytes} advanced_map_bytes={}",
         constrained.storage_bytes()

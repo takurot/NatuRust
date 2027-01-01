@@ -227,6 +227,12 @@ function readout(variant, frame, people) {
   const result = [];
   const held = ["L", "R"].filter((_, side) => variant.first_rejections[frame][side]);
   if (held.length) result.push(held.join("/") + " mesh held · live landmarks shown");
+  const partial = ["L", "R"].filter((_, side) => variant.first_partials?.[frame][side]);
+  if (partial.length) result.push(partial.join("/") + " partial mesh update · live landmarks shown");
+  if (variant.partials && people > 1) {
+    const updated = variant.partials[frame], heldCount = variant.rejections[frame];
+    result.push(`${2 * people - updated - heldCount} exact · ${updated} partial · ${heldCount} held sides`);
+  }
   for (const [i, side] of ["L", "R"].entries()) {
     const count = variant.first_landmark_proxy_conflicts[frame][i];
     if (count) result.push(`${side} ${count} ${count === 1 ? "landmark" : "landmarks"} beyond chest proxy`);
@@ -308,7 +314,10 @@ function chart(canvas, curves, { cursor, stop, xlabel, ylabel, active }) {
 function curves(state) {
   const point = data.landmarks.indexOf("N3");
   const { reference, time_s: times, variants } = state.case;
-  const source = [variants.v1, variants[state.variant]].map(v => v.landmarks_m.map(frame => frame[point]));
+  const source = [variants[state.baseline], variants[state.variant]].map(v => {
+    const frames = variants[state.variant].baseline ? v.surface_landmarks_m : v.landmarks_m;
+    return frames.map(frame => frame[point]);
+  });
   if (reference) source.push(reference.display_m.map(frame => frame[point]));
   const style = [[], [5, 3], [2, 3]];
   const axes = ["#ff9988", "#70d6bf", "#9cb8ff"];
@@ -329,7 +338,7 @@ function drawCharts(state) {
 }
 
 const state = {
-  case: null, frame: 0, variant: "", playing: false, request: null, clock: null,
+  case: null, frame: 0, variant: "", baseline: "v1", playing: false, request: null, clock: null,
   generation: 0, loading: false, failed: false,
 };
 const panes = [];
@@ -385,7 +394,7 @@ function tick(now) {
   const visible = byId("fem").checked && state.case.reference;
   const fem = visible ? state.case.reference.display_m[state.frame] : null;
   const start = performance.now();
-  panes[0].draw(state, "v1", count, fem);
+  panes[0].draw(state, state.baseline, count, fem);
   panes[1].draw(state, state.variant, count, fem);
   const drawMs = performance.now() - start;
   drawCharts(state);
@@ -416,11 +425,12 @@ async function select(reset) {
     variantSelect.replaceChildren();
     for (const key of Object.keys(scenario.variants))
       if (key !== "v1") variantSelect.add(new Option(data.variants[key], key));
-    variantSelect.value = "mesh";
+    variantSelect.value = ["repair-combined", "repair", "mesh"].find(key => key in scenario.variants);
   }
   const choice = variantSelect.value;
   try {
-    const variants = [scenario.variants.v1, scenario.variants[choice]];
+    const baseline = scenario.variants[choice].baseline ?? "v1";
+    const variants = [scenario.variants[baseline], scenario.variants[choice]];
     const count = scenario.time_s.length;
     const tracks = new Map();
     for (const { source } of variants) {
@@ -435,18 +445,23 @@ async function select(reset) {
     const firstFrame = reset || state.case !== scenario ? 0 : state.frame;
     state.case = scenario;
     state.variant = choice;
+    state.baseline = baseline;
     state.curves = curves(state);
     state.loading = false;
     frameInput.max = scenario.time_s.length - 1;
     position(firstFrame);
+    byId("title-a").textContent = "A · " + (baseline === "v1" ? "V1 Gaussian" : data.variants[baseline]);
     byId("provenance").textContent = scenario.provenance;
     byId("overlay").hidden = byId("fem-key").hidden = !scenario.reference;
-    byId("trace-title").textContent = scenario.stop_s === null ? "N3 displacement by axis" : "Stop response · N3";
+    const n3 = baseline === "v1" ? "N3" : "Displayed surface N3";
+    byId("trace-title").textContent = scenario.stop_s === null ? n3 + " displacement by axis" : "Stop response · " + n3;
     byId("detail").textContent = `${data.models[0].label}, left side · Trace colors X coral, Y green, Z blue. ` +
       "A solid, B dashed, FEM dotted. The rendered grid is an open technical surface. " +
       (choice === "physics" ? "V2 uses the same chest drive and Gaussian mesh as A. Its independent validation is pending. " : "") +
+      (baseline === "v1" ? "" : "A and B use the same landmarks. The traces follow the displayed mesh. ") +
       (scenario.reference ? "FEM RMSE uses all scored frames and the archived chest drive." :
        scenario.reference_quality ? "FEM overlay unavailable for this quality flag: " + scenario.reference_quality + "." :
+       scenario.custom_motion ? "The motion input is external. Surfaces and white landmarks are model predictions." :
        "The timestamped path uses the same synthetic pose motion. No measured human tracks are included.");
     play.disabled = frameInput.disabled = byId("prev").disabled = byId("next").disabled = false;
     schedule();

@@ -77,3 +77,64 @@ def test_rejects_wrong_shape_before_reading_broadcast_view(monkeypatch, field, s
     args[field] = bad
     with pytest.raises(ValueError, match=field):
         VertexMapAdvanced(**args)
+
+
+def test_tracker_shares_geometry_but_keeps_playback_state_independent():
+    vertices, triangles, fixed, landmarks = grid()
+    mesh = VertexMapAdvanced(vertices, triangles, fixed, landmarks,
+                             collision_plane=[0.0, 0.0, 1.0, 0.0])
+    tracker = mesh.tracker()
+    other = mesh.tracker()
+    points = np.zeros((19, 3))
+    points[:, 2] = .002
+    positions, _, diagnostics = tracker.step(points)
+    assert diagnostics["status"] == "exact"
+    assert diagnostics["rejection"] is None
+    assert not diagnostics["incompatible_pins"]
+    np.testing.assert_array_equal(positions, mesh.apply(points)[0])
+
+    points[0, 2] = -.002
+    positions, _, diagnostics = tracker.step(points)
+    assert diagnostics["status"] in ("partial", "held")
+    assert diagnostics["incompatible_pins"]
+    assert diagnostics["pin_conflicts"]["plane_vertex"] == landmarks[0]
+    assert "plane" in diagnostics["rejection"]
+    np.testing.assert_array_equal(positions[fixed], vertices[fixed])
+    assert np.all(positions[:, 2] >= -1e-9)
+    assert diagnostics["self_intersections"] == 0
+    with pytest.raises(MeshFrameError, match="plane"):
+        mesh.apply(points)
+
+    tracker.reset()
+    expected = other.step(points)
+    actual = tracker.step(points)
+    np.testing.assert_array_equal(actual[0], expected[0])
+    assert actual[2] == expected[2]
+
+
+@pytest.mark.parametrize("step", [0., -.01, float("nan"), float("inf")])
+def test_tracker_rejects_invalid_recovery_limit(step):
+    mesh = VertexMapAdvanced(*grid())
+    with pytest.raises(ValueError):
+        mesh.tracker(max_recovery_step_m=step)
+
+
+def test_tracker_recovers_without_exceeding_explicit_display_step():
+    vertices, triangles, fixed, landmarks = grid()
+    mesh = VertexMapAdvanced(vertices, triangles, fixed, landmarks,
+                             collision_plane=[0.0, 0.0, 1.0, 0.0])
+    tracker = mesh.tracker(max_recovery_step_m=.003)
+    displacement = np.zeros((19, 3))
+    displacement[:, 2] = -.004
+    last, _, diagnostics = tracker.step(displacement)
+    assert diagnostics["status"] == "held"
+
+    displacement[:, 2] = .008
+    for expected in ("partial", "partial", "exact"):
+        current, _, diagnostics = tracker.step(displacement)
+        assert diagnostics["status"] == expected
+        assert diagnostics["recovery_limited"] == (expected == "partial")
+        assert np.max(np.linalg.norm(current - last, axis=1)) <= .003 + 1e-10
+        np.testing.assert_array_equal(current[fixed], vertices[fixed])
+        last = current
+    np.testing.assert_array_equal(last[landmarks], vertices[landmarks] + displacement)

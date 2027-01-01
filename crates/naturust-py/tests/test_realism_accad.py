@@ -1,0 +1,100 @@
+"""Contracts for the ACCAD validation workflow without external test data."""
+import sys
+from pathlib import Path
+
+import pytest
+
+np = pytest.importorskip("numpy")
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+from validation.realism_accad import fit_pose, make_motion
+
+
+def fixture():
+    chest = np.array([[0., .25, -.10], [0., .05, -.10],
+                      [0., .25, .10], [0., .05, .10]])
+    arms = np.array([[.16, .24, 0.], [.16, .05, .04],
+                     [-.16, .24, 0.], [-.16, .05, -.04]])
+    markers = np.concatenate((chest, arms))
+    theta = np.arange(14) * .015
+    cs, sn = np.cos(theta), np.sin(theta)
+    rotation = np.array([[cs, cs*0, sn], [cs*0, cs*0+1, cs*0], [-sn, cs*0, cs]]).transpose(2, 0, 1)
+    translation = np.column_stack((theta, theta*0, theta*0))
+    return markers @ rotation.transpose(0, 2, 1) + translation[:, None], chest, rotation
+
+
+def test_thorax_rigid_fit_recovers_rotation_and_arm_channel():
+    marker_frames, chest, expected_rotation = fixture()
+    position, rotation, arm, error = fit_pose(marker_frames, chest)
+    np.testing.assert_allclose(rotation, expected_rotation, atol=1e-12)
+    np.testing.assert_allclose(position, marker_frames[:, :4].mean(axis=1))
+    np.testing.assert_allclose(error, 0., atol=1e-12)
+    np.testing.assert_allclose(arm, arm[0], atol=1e-12)
+    assert 0 < arm[0] < 1
+
+
+def test_motion_uses_same_60_hz_clock_and_initial_drive():
+    marker_frames, chest, _ = fixture()
+    motion, summary = make_motion("accad-turn", marker_frames, 120., chest)
+    np.testing.assert_allclose(motion.timestamps_s, np.arange(7) / 60)
+    assert motion.arms.shape == (7,)
+    np.testing.assert_array_equal(motion.drives["v1"][0], motion.drives["input"][0])
+    assert motion.drives["input"].shape == motion.drives["v1"].shape == (7, 9)
+    assert summary["capture_frames"] == 14
+    with pytest.raises(ValueError, match="120 Hz"):
+        make_motion("accad-turn", marker_frames, 100., chest)
+
+
+def test_visual_metrics_compare_same_held_frames_and_measure_exact_reentry():
+    import json
+
+    from tools.mesh_compare import pack_int16
+    from validation.realism_accad import visual_metrics
+
+    shape = (1, 3, 2, 1, 3)
+    live = np.zeros(shape, dtype=np.int16)
+    live[0, 1, 0, 0, 0] = 10
+    live[0, 2, 0, 0, 0] = 15
+    legacy = live.copy()
+    legacy[:, 1] = 0
+    tracked = live.copy()
+    tracked[0, 1, 0, 0, 0] = 6
+    legacy_status = [[[0, 0], [2, 0], [0, 0]]]
+    tracked_status = [[[0, 0], [1, 0], [0, 0]]]
+    data = {
+        "people": [0, 0],
+        "models": [{"label": "400 mL, none"}],
+        "shape": [1, 1],
+        "points": [0],
+        "scale_m": .001,
+        "scenarios": {
+            "stop": {
+                "time_s": [0, 1, 2],
+                "landmark_displacement": {"input": pack_int16(live)},
+                "variants": {
+                    key: {"source": "input", "displacement": pack_int16(frames),
+                          "statuses": pack_int16(status)}
+                    for key, frames, status in (("mesh", legacy, legacy_status),
+                                                ("combined", legacy, legacy_status),
+                                                ("repair", tracked, tracked_status),
+                                                ("repair-combined", tracked, tracked_status))
+                },
+            },
+        },
+    }
+    data["scenarios"]["stop"]["variants"]["repair"]["recovery_limited"] = pack_int16(
+        [[[0, 0], [1, 0], [0, 0]]]
+    )
+    html = '<script id="data" type="application/json">' + json.dumps(data) + '</script>'
+    results = visual_metrics(html)["stop"]
+    assert results["mesh"]["baseline_held_gap_p95_mm"] == 10
+    assert results["repair"]["baseline_held_gap_p95_mm"] == 4
+    assert results["mesh"]["max_recovery_step_mm"] == 15
+    assert results["repair"]["max_recovery_step_mm"] == 9
+    assert results["repair"]["max_step_into_exact_mm"] == 9
+    assert results["repair"]["recovery_count"] == 4
+    assert results["repair"]["recovery_limited_side_frames"] == 2
+    assert results["repair"]["worst_held_runs"] == []
+    assert results["repair"]["worst_full_target_missed_runs"] == [
+        {"model": "400 mL, none", "side": "L", "frames": 1, "start_s": 1, "end_s": 1},
+    ]

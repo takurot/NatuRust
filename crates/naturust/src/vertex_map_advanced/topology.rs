@@ -126,32 +126,39 @@ impl Topology {
     }
 
     fn distances(&self, seeds: impl Iterator<Item = usize>) -> Vec<f64> {
-        let mut distances = vec![f64::INFINITY; self.graph.len()];
-        let mut heap = BinaryHeap::new();
-        for vertex in seeds {
-            heap.push(Visit {
-                distance: 0.0,
-                vertex,
-            });
-            distances[vertex] = 0.0;
-        }
-        while let Some(Visit { distance, vertex }) = heap.pop() {
-            if distance > distances[vertex] {
-                continue;
-            }
-            for &(neighbor, length) in &self.graph[vertex] {
-                let candidate = distance + length;
-                if candidate < distances[neighbor] {
-                    distances[neighbor] = candidate;
-                    heap.push(Visit {
-                        distance: candidate,
-                        vertex: neighbor,
-                    });
-                }
-            }
-        }
-        distances
+        distances(&self.graph, seeds)
     }
+}
+
+pub(super) fn distances(
+    graph: &[Vec<(usize, f64)>],
+    seeds: impl Iterator<Item = usize>,
+) -> Vec<f64> {
+    let mut distances = vec![f64::INFINITY; graph.len()];
+    let mut heap = BinaryHeap::new();
+    for vertex in seeds {
+        heap.push(Visit {
+            distance: 0.0,
+            vertex,
+        });
+        distances[vertex] = 0.0;
+    }
+    while let Some(Visit { distance, vertex }) = heap.pop() {
+        if distance > distances[vertex] {
+            continue;
+        }
+        for &(neighbor, length) in &graph[vertex] {
+            let candidate = distance + length;
+            if candidate < distances[neighbor] {
+                distances[neighbor] = candidate;
+                heap.push(Visit {
+                    distance: candidate,
+                    vertex: neighbor,
+                });
+            }
+        }
+    }
+    distances
 }
 
 fn interpolant(distances: [f64; LANDMARK_COUNT], pin_distance: f64) -> [f64; LANDMARK_COUNT] {

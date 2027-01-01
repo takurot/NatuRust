@@ -1,5 +1,6 @@
 mod intersection;
 mod topology;
+mod tracking;
 
 use std::fmt;
 use std::mem::size_of;
@@ -9,6 +10,9 @@ use crate::{Point, Points};
 
 use intersection::TriangleTree;
 use topology::{Edge, Topology};
+pub use tracking::{
+    MeshPinConflicts, MeshPinDistanceViolation, MeshTracker, MeshTrackingStatus, TrackedMeshFrame,
+};
 
 const LANDMARK_COUNT: usize = Point::ALL.len();
 const VOLUME_LIMIT: f64 = 0.05;
@@ -230,22 +234,19 @@ impl VertexMapAdvanced {
             return Ok(self.rest_frame());
         }
 
-        let mut positions: Vec<_> = self
-            .rest
-            .iter()
-            .zip(&self.weights)
-            .map(|(&r, weights)| {
-                let delta = weights
-                    .iter()
-                    .zip(displacement)
-                    .fold([0.0; 3], |sum, (&w, &d)| add(sum, mul(d, w)));
-                add(r, delta)
-            })
-            .collect();
+        let mut positions = self.interpolated(displacement);
         if let Some(cage) = &self.cage {
             cage.project(&mut positions, &self.triangles);
         }
         self.checked_frame(positions)
+    }
+
+    fn interpolated(&self, displacement: &[Vertex; LANDMARK_COUNT]) -> Vec<Vertex> {
+        self.rest
+            .iter()
+            .zip(&self.weights)
+            .map(|(&rest, weights)| add(rest, weighted_delta(weights, displacement)))
+            .collect()
     }
 
     fn rest_frame(&self) -> AdvancedMeshFrame {
@@ -536,6 +537,15 @@ fn cross_with_roundoff(a: Vertex, b: Vertex) -> (Vertex, Vertex) {
 
 fn add(a: Vertex, b: Vertex) -> Vertex {
     std::array::from_fn(|i| a[i] + b[i])
+}
+
+fn weighted_delta(weights: &[f64; LANDMARK_COUNT], motion: &[Vertex; LANDMARK_COUNT]) -> Vertex {
+    weights
+        .iter()
+        .zip(motion)
+        .fold([0.0; 3], |sum, (&weight, &delta)| {
+            add(sum, mul(delta, weight))
+        })
 }
 
 fn sub(a: Vertex, b: Vertex) -> Vertex {

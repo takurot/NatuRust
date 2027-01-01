@@ -29,5 +29,6 @@ pub use types::{
 pub use vertex_map::{VertexMap, VertexMapOptions};
 pub use vertex_map_advanced::{
     AdvancedMeshFrame, AdvancedMeshOptions, MeshDiagnostics, MeshFrameViolation, MeshMapError,
+    MeshPinConflicts, MeshPinDistanceViolation, MeshTracker, MeshTrackingStatus, TrackedMeshFrame,
     VertexMapAdvanced,
 };
