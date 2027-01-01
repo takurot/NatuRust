@@ -67,7 +67,7 @@ pub struct MeshTracker {
     map: Arc<VertexMapAdvanced>,
     pins: PinBounds,
     last: AdvancedMeshFrame,
-    status: MeshTrackingStatus,
+    recovery_pending: bool,
     max_recovery_step_m: Option<f64>,
     repair: repair::Workspace,
     partial: partial::Workspace,
@@ -91,7 +91,7 @@ impl MeshTracker {
             repair: repair::Workspace::new(&map),
             partial: partial::Workspace::new(&map),
             map,
-            status: MeshTrackingStatus::Exact,
+            recovery_pending: false,
             max_recovery_step_m,
         })
     }
@@ -99,7 +99,7 @@ impl MeshTracker {
     /// Start a new sequence at the map's rest shape.
     pub fn reset(&mut self) {
         self.last = self.map.rest_frame();
-        self.status = MeshTrackingStatus::Exact;
+        self.recovery_pending = false;
     }
 
     /// Advance the display by one frame. Invalid input leaves the previous frame unchanged.
@@ -149,12 +149,17 @@ impl MeshTracker {
                 }
             }
         };
-        if let Some(frame) = frame {
-            self.last = frame;
-        }
-        self.status = status;
+        let frame = if let Some(frame) = frame {
+            self.last.positions.clone_from(&frame.positions);
+            self.last.normals.clone_from(&frame.normals);
+            self.last.diagnostics = frame.diagnostics;
+            frame
+        } else {
+            self.last.clone()
+        };
+        self.recovery_pending = recovery_limited || status != MeshTrackingStatus::Exact;
         Ok(TrackedMeshFrame {
-            frame: self.last.clone(),
+            frame,
             status,
             rejection,
             incompatible_pins: !pin_conflicts.is_empty(),
@@ -164,13 +169,10 @@ impl MeshTracker {
     }
 
     fn recover(
-        &self,
+        &mut self,
         frame: AdvancedMeshFrame,
     ) -> (Option<AdvancedMeshFrame>, MeshTrackingStatus, bool) {
-        let Some(cap) = self
-            .max_recovery_step_m
-            .filter(|_| self.status != MeshTrackingStatus::Exact)
-        else {
+        let Some(cap) = self.max_recovery_step_m.filter(|_| self.recovery_pending) else {
             return (Some(frame), MeshTrackingStatus::Exact, false);
         };
         let distance = frame
@@ -195,10 +197,40 @@ impl MeshTracker {
                 break;
             }
             if let Ok(valid) = self.map.checked_frame(positions) {
-                return (Some(valid), MeshTrackingStatus::Partial, true);
+                let status = self.recovery_status(&valid, &frame, MeshTrackingStatus::Partial);
+                return (Some(valid), status, true);
             }
         }
-        (None, MeshTrackingStatus::Held, true)
+        if let Some(valid) = self.repair.recovery(
+            &self.map,
+            &self.last.positions,
+            &frame.positions,
+            cap,
+            distance,
+        ) {
+            let status = self.recovery_status(&valid, &frame, MeshTrackingStatus::Partial);
+            return (Some(valid), status, true);
+        }
+        let status = self.recovery_status(&self.last, &frame, MeshTrackingStatus::Held);
+        (None, status, true)
+    }
+
+    fn recovery_status(
+        &self,
+        displayed: &AdvancedMeshFrame,
+        target: &AdvancedMeshFrame,
+        otherwise: MeshTrackingStatus,
+    ) -> MeshTrackingStatus {
+        if self
+            .map
+            .landmarks
+            .iter()
+            .all(|&i| length(sub(displayed.positions[i], target.positions[i])) <= PIN_TOLERANCE_M)
+        {
+            MeshTrackingStatus::Exact
+        } else {
+            otherwise
+        }
     }
 }
 
@@ -223,9 +255,16 @@ struct PinPair {
 impl PinPair {
     fn measure(&self, rest: &[Vertex], motion: &Motion) -> MeshPinDistanceViolation {
         let [a, b] = self.pins.map(|pin| pin.position(rest, motion));
+        let delta = sub(a, b);
+        let distance = length(delta);
         MeshPinDistanceViolation {
             vertices: self.pins.map(|pin| pin.vertex),
-            distance_m: length(sub(a, b)),
+            distance_m: if distance.is_finite() && distance != 0.0 {
+                distance
+            } else {
+                let [x, y, z] = delta;
+                x.hypot(y).hypot(z)
+            },
             limit_m: self.limit,
         }
     }

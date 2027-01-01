@@ -207,7 +207,7 @@ class Pane {
     this.canvas.dataset.timeS = state.case.time_s[state.frame];
     this.panel.dataset.frame = state.frame;
     this.panel.dataset.variant = variant;
-    this.metrics.textContent = readout(state.case.variants[variant], state.frame, people);
+    this.metrics.textContent = readout(state.case.variants[variant], state.frame, people, state.baseline !== "v1");
   }
 }
 
@@ -222,7 +222,7 @@ function fit(canvas) {
   return { width, height };
 }
 
-function readout(variant, frame, people) {
+function readout(variant, frame, people, traceSurface) {
   const diagnostic = variant.diagnostics[frame];
   const result = [];
   const held = ["L", "R"].filter((_, side) => variant.first_rejections[frame][side]);
@@ -239,28 +239,44 @@ function readout(variant, frame, people) {
     const pinConflicts = variant.first_pin_strain_conflicts[frame][i];
     if (pinConflicts) result.push(`${side} pinned targets exceed the edge-strain bound`);
   }
+  const geometry = [];
   const percent = (key, label) => {
-    if (Number.isFinite(diagnostic[key])) result.push(label + " " + (100 * diagnostic[key]).toFixed(1) + "%");
+    if (Number.isFinite(diagnostic[key])) geometry.push(label + " " + (100 * diagnostic[key]).toFixed(1) + "%");
   };
   percent("max_edge_strain", "L max edge strain");
   percent("volume_error", "Volume error");
   for (const [key, name] of [["inverted_triangles", "inversions"], ["penetrating_vertices", "penetrations"],
                               ["self_intersections", "intersections"]])
-    if (Number.isFinite(diagnostic[key])) result.push(diagnostic[key] + " " + name);
+    if (Number.isFinite(diagnostic[key])) geometry.push(diagnostic[key] + " " + name);
+  if (geometry.length && traceSurface && !diagnostic.status && variant.first_rejections[frame][0])
+    result.push("Rejected candidate (L) · " + geometry.join(" · "));
+  else
+    result.push(...geometry);
+  const metricLabel = traceSurface ? "Live landmarks · " : "";
   if (variant.stop) {
     const { settling_s, residual_ratio } = variant.stop;
-    result.push(Number.isFinite(settling_s) ? "N3 settling " + settling_s.toFixed(3) + " s" : "N3 settling unavailable");
-    if (Number.isFinite(residual_ratio)) result.push("N3 residual " + (residual_ratio * 100).toFixed(1) + "%");
+    const settling = Number.isFinite(settling_s) ? settling_s.toFixed(3) + " s" : "unavailable";
+    result.push(metricLabel + "N3 settling " + settling);
+    if (Number.isFinite(residual_ratio)) result.push(metricLabel + "N3 residual " + (residual_ratio * 100).toFixed(1) + "%");
   }
-  if (variant.metrics) result.push("FEM RMSE " + (1000 * variant.metrics.rmse_m).toFixed(3) + " mm");
+  if (variant.metrics) result.push(metricLabel + "FEM RMSE " + (1000 * variant.metrics.rmse_m).toFixed(3) + " mm");
   if (people > 1) {
-    for (const [counts, detail] of [[variant.rejections, "rejected"], [variant.landmark_proxy_conflicts, "with landmarks beyond proxy"],
-                                    [variant.pin_strain_conflicts, "with incompatible pins"]]) {
+    const crowd = [[variant.landmark_proxy_conflicts, "with landmarks beyond proxy"],
+                   [variant.incompatible ?? variant.pin_strain_conflicts, "with incompatible pins"]];
+    if (!variant.partials) crowd.unshift([variant.rejections, "rejected"]);
+    for (const [counts, detail] of crowd) {
       const count = counts[frame];
       if (count) result.push(`${count} ${count === 1 ? "side" : "sides"} ${detail} in exported crowd`);
     }
   }
   return result.join(" · ") || "Diagnostics unavailable";
+}
+
+function scenarioDescription(scenario) {
+  if (scenario.reference) return "FEM RMSE uses all scored frames and the archived chest drive.";
+  if (scenario.reference_quality) return "FEM overlay unavailable for this quality flag: " + scenario.reference_quality + ".";
+  if (scenario.custom_motion) return "The motion input is external. Surfaces and white landmarks are model predictions.";
+  return "The timestamped path uses the same synthetic pose motion. No measured human tracks are included.";
 }
 
 function stroke(context, series, toX, toY) {
@@ -459,10 +475,7 @@ async function select(reset) {
       "A solid, B dashed, FEM dotted. The rendered grid is an open technical surface. " +
       (choice === "physics" ? "V2 uses the same chest drive and Gaussian mesh as A. Its independent validation is pending. " : "") +
       (baseline === "v1" ? "" : "A and B use the same landmarks. The traces follow the displayed mesh. ") +
-      (scenario.reference ? "FEM RMSE uses all scored frames and the archived chest drive." :
-       scenario.reference_quality ? "FEM overlay unavailable for this quality flag: " + scenario.reference_quality + "." :
-       scenario.custom_motion ? "The motion input is external. Surfaces and white landmarks are model predictions." :
-       "The timestamped path uses the same synthetic pose motion. No measured human tracks are included.");
+      scenarioDescription(scenario);
     play.disabled = frameInput.disabled = byId("prev").disabled = byId("next").disabled = false;
     schedule();
   } catch (error) {

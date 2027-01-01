@@ -70,6 +70,7 @@ def test_tracked_mesh_uses_shared_input_and_labels_partial_following(page, tmp_p
     expect(page.locator("#pane-b")).to_have_attribute("data-variant", "repair")
     expect(page.locator("#trace-title")).to_have_text("Displayed surface N3 displacement by axis")
     expect(page.locator("#detail")).to_contain_text("A and B use the same landmarks")
+    expect(page.locator("#metrics-b")).to_contain_text("Live landmarks · FEM RMSE")
     frame = page.evaluate("data.scenarios['run-unseen'].variants.repair.first_partials.findIndex(row => row.some(Boolean))")
     assert frame >= 0
     page.locator("#frame").fill(str(frame))
@@ -77,6 +78,11 @@ def test_tracked_mesh_uses_shared_input_and_labels_partial_following(page, tmp_p
     expect(page.locator("#pane-a")).to_have_attribute("data-frame", str(frame))
     expect(page.locator("#pane-b")).to_have_attribute("data-frame", str(frame))
     assert page.locator("#view-a").get_attribute("data-time-s") == page.locator("#view-b").get_attribute("data-time-s")
+
+    held = page.evaluate("data.scenarios['run-unseen'].variants.mesh.first_rejections.findIndex(row => row[0])")
+    assert held >= 0
+    page.locator("#frame").fill(str(held))
+    expect(page.locator("#metrics-a")).to_contain_text("Rejected candidate (L)")
 
     page.get_by_label("Comparison B", exact=True).select_option("mesh")
     expect(page.locator("#pane-a")).to_have_attribute("data-variant", "v1")

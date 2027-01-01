@@ -187,8 +187,17 @@ fn pin_distance_dict(
     };
     let out = PyDict::new(py);
     out.set_item("vertices", (conflict.vertices[0], conflict.vertices[1]))?;
-    out.set_item("distance_m", conflict.distance_m)?;
-    out.set_item("limit_m", conflict.limit_m)?;
+    out.set_item(
+        "distance_m",
+        conflict
+            .distance_m
+            .is_finite()
+            .then_some(conflict.distance_m),
+    )?;
+    out.set_item(
+        "limit_m",
+        conflict.limit_m.is_finite().then_some(conflict.limit_m),
+    )?;
     Ok(Some(out))
 }
 

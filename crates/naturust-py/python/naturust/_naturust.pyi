@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, Literal, SupportsFloat, SupportsIndex, TypedDict, Union, final
+from typing import Any, Literal, NoReturn, SupportsFloat, SupportsIndex, TypedDict, Union, final
 
 import numpy as np
 import numpy.typing as npt
@@ -196,8 +196,8 @@ class _MeshDiagnostics(TypedDict):
 
 class _MeshPinDistanceViolation(TypedDict):
     vertices: tuple[int, int]
-    distance_m: float
-    limit_m: float
+    distance_m: float | None
+    limit_m: float | None
 
 class _MeshPinConflicts(TypedDict):
     stretch: _MeshPinDistanceViolation | None
@@ -236,6 +236,7 @@ class VertexMapAdvanced:
 
 @final
 class MeshTracker:
+    def __new__(cls, _factory_only: NoReturn, /) -> MeshTracker: ...
     def step(
         self, displacement: _Displacement
     ) -> tuple[np.ndarray[Any, np.dtype[np.float64]], np.ndarray[Any, np.dtype[np.float64]], _TrackedMeshDiagnostics]: ...

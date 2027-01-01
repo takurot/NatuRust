@@ -1,4 +1,5 @@
 """Contracts for the ACCAD validation workflow without external test data."""
+import os
 import sys
 from pathlib import Path
 
@@ -98,3 +99,30 @@ def test_visual_metrics_compare_same_held_frames_and_measure_exact_reentry():
     assert results["repair"]["worst_full_target_missed_runs"] == [
         {"model": "400 mL, none", "side": "L", "frames": 1, "start_s": 1, "end_s": 1},
     ]
+
+
+def test_cli_rejects_aliased_outputs_before_opening_archive(tmp_path, capsys):
+    from validation.realism_accad import main
+
+    output = tmp_path / "compare.html"
+    report = tmp_path / "report.json"
+    output.write_text("original", encoding="utf-8")
+    os.link(output, report)
+    with pytest.raises(SystemExit) as error:
+        main([str(tmp_path / "missing.zip"), "-o", str(output), "--report", str(report)])
+    assert error.value.code == 2
+    assert "must be distinct" in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "original"
+
+
+def test_cli_rejects_writing_html_over_input_archive(tmp_path, capsys):
+    from validation.realism_accad import main
+
+    archive = tmp_path / "capture.zip"
+    archive.write_bytes(b"original")
+    output = tmp_path / "." / "capture.zip"
+    with pytest.raises(SystemExit) as error:
+        main([str(archive), "-o", str(output), "--report", str(tmp_path / "report.json")])
+    assert error.value.code == 2
+    assert "must be distinct" in capsys.readouterr().err
+    assert archive.read_bytes() == b"original"

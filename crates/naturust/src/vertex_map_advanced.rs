@@ -264,6 +264,18 @@ impl VertexMapAdvanced {
     }
 
     fn checked_frame(&self, positions: Vec<Vertex>) -> Result<AdvancedMeshFrame, MeshMapError> {
+        let (normals, diagnostics) = self.checked_geometry(&positions)?;
+        Ok(AdvancedMeshFrame {
+            positions,
+            normals,
+            diagnostics,
+        })
+    }
+
+    fn checked_geometry(
+        &self,
+        positions: &[Vertex],
+    ) -> Result<(Vec<Vertex>, MeshDiagnostics), MeshMapError> {
         let mut diagnostics = MeshDiagnostics {
             max_edge_strain: 0.0,
             volume_error: None,
@@ -275,7 +287,7 @@ impl VertexMapAdvanced {
             return Err(rejected(MeshFrameViolation::NonFiniteGeometry, diagnostics));
         }
         diagnostics.volume_error = self.cage.as_ref().map(|cage| {
-            (signed_volume(&positions, &self.triangles, cage.origin) / cage.volume - 1.0).abs()
+            (signed_volume(positions, &self.triangles, cage.origin) / cage.volume - 1.0).abs()
         });
         diagnostics.penetrating_vertices = self.plane.as_ref().map_or(0, |plane| {
             positions.iter().filter(|&&p| plane.penetrates(p)).count()
@@ -289,7 +301,7 @@ impl VertexMapAdvanced {
                 _ => diagnostics.inverted_triangles += 1,
             }
         }
-        diagnostics.max_edge_strain = max_edge_strain(&positions, &self.edges);
+        diagnostics.max_edge_strain = max_edge_strain(positions, &self.edges);
 
         let violation = if diagnostics.penetrating_vertices > 0 {
             Some(MeshFrameViolation::PlanePenetration)
@@ -317,16 +329,12 @@ impl VertexMapAdvanced {
 
         normalize(&mut normals)
             .ok_or_else(|| rejected(MeshFrameViolation::NonFiniteGeometry, diagnostics))?;
-        let self_intersections = self.tree.intersections(&positions, &self.triangles);
+        let self_intersections = self.tree.intersections(positions, &self.triangles);
         diagnostics.self_intersections = Some(self_intersections);
         if self_intersections > 0 {
             return Err(rejected(MeshFrameViolation::SelfIntersection, diagnostics));
         }
-        Ok(AdvancedMeshFrame {
-            positions,
-            normals,
-            diagnostics,
-        })
+        Ok((normals, diagnostics))
     }
 }
 

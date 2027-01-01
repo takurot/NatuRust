@@ -33,38 +33,38 @@ impl Workspace {
         last: &[Vertex],
         remaining: &Motion,
     ) -> Option<AdvancedMeshFrame> {
-        let max_error = max_length(remaining);
-        if !max_error.is_finite() {
+        let initial = Gap::new(remaining);
+        if !initial.worst.is_finite() || !initial.total.is_finite() {
             return None;
         }
         let mut best = None;
-        let mut best_error = max_error;
+        let mut best_gap = initial;
         for factor in [0.5, 0.25, 0.125, 0.0625] {
-            if factor * max_error < MIN_PROGRESS_M {
+            if factor * initial.worst < MIN_PROGRESS_M {
                 break;
             }
             let step = remaining.map(|delta| mul(delta, factor));
             if let Some(candidate) = self.check(map, last, &step) {
-                best_error = max_gap(remaining, &step);
+                best_gap = Gap::after(remaining, &step);
                 best = Some(candidate);
                 break;
             }
         }
 
         for factor in [0.5, 0.25] {
-            if factor * max_error < MIN_PROGRESS_M {
+            if factor * initial.worst < MIN_PROGRESS_M {
                 break;
             }
             let projected = self.project(map, last, remaining.map(|delta| mul(delta, factor)));
             for fraction in STEP_FRACTIONS {
                 let step = projected.map(|delta| mul(delta, fraction));
-                let gap = max_gap(remaining, &step);
-                if !gap.is_finite() || gap > best_error - MIN_PROGRESS_M {
+                let gap = Gap::after(remaining, &step);
+                if !gap.improves(best_gap) {
                     continue;
                 }
                 if let Some(candidate) = self.check(map, last, &step) {
                     best = Some(candidate);
-                    best_error = gap;
+                    best_gap = gap;
                     break;
                 }
             }
@@ -82,7 +82,12 @@ impl Workspace {
         if self.points == last {
             return None;
         }
-        map.checked_frame(self.points.clone()).ok()
+        let (normals, diagnostics) = map.checked_geometry(&self.points).ok()?;
+        Some(AdvancedMeshFrame {
+            positions: self.points.clone(),
+            normals,
+            diagnostics,
+        })
     }
 
     fn update_points(&mut self, map: &VertexMapAdvanced, last: &[Vertex], step: &Motion) {
@@ -95,12 +100,20 @@ impl Workspace {
         self.update_points(map, last, &step);
         for _ in 0..MAX_SWEEPS {
             let mut changed = false;
-            for correction in [Self::edges, Self::faces, Self::planes] {
+            for correction in [Self::edges, Self::faces] {
                 let delta = correction(self, map);
                 if delta.apply(&mut step) {
                     self.update_points(map, last, &step);
                     changed = true;
                 }
+            }
+            if self.project_landmarks_to_plane(map, &mut step) {
+                self.update_points(map, last, &step);
+                changed = true;
+            }
+            if self.planes(map).apply(&mut step) {
+                self.update_points(map, last, &step);
+                changed = true;
             }
             if !changed {
                 break;
@@ -166,6 +179,21 @@ impl Workspace {
         }
         correction
     }
+
+    fn project_landmarks_to_plane(&self, map: &VertexMapAdvanced, step: &mut Motion) -> bool {
+        let Some(plane) = &map.plane else {
+            return false;
+        };
+        let mut changed = false;
+        for (&vertex, movement) in map.landmarks.iter().zip(step) {
+            let violation = plane.offset - dot(&self.points[vertex], &plane.normal);
+            if !map.fixed[vertex] && violation > 1e-10 {
+                *movement = add(*movement, mul(plane.normal, violation));
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
 #[derive(Default)]
@@ -202,14 +230,30 @@ impl Correction {
     }
 }
 
-fn max_length(motion: &Motion) -> f64 {
-    motion
-        .iter()
-        .map(|&delta| length(delta))
-        .fold(0.0, f64::max)
+#[derive(Clone, Copy, Default)]
+struct Gap {
+    worst: f64,
+    total: f64,
 }
 
-fn max_gap(remaining: &Motion, step: &Motion) -> f64 {
-    let errors = std::array::from_fn(|i| sub(remaining[i], step[i]));
-    max_length(&errors)
+impl Gap {
+    fn new(motion: &Motion) -> Self {
+        motion.iter().fold(Self::default(), |mut gap, &motion| {
+            let distance = length(motion);
+            gap.worst = gap.worst.max(distance);
+            gap.total += distance;
+            gap
+        })
+    }
+
+    fn after(remaining: &Motion, step: &Motion) -> Self {
+        Self::new(&std::array::from_fn(|i| sub(remaining[i], step[i])))
+    }
+
+    fn improves(self, other: Self) -> bool {
+        self.worst.is_finite()
+            && self.total.is_finite()
+            && (other.worst - self.worst >= MIN_PROGRESS_M
+                || (self.worst <= other.worst + 1e-9 && other.total - self.total >= MIN_PROGRESS_M))
+    }
 }

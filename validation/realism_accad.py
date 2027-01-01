@@ -4,6 +4,7 @@ import argparse
 import base64
 import gzip
 import hashlib
+from itertools import combinations
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -244,6 +245,13 @@ def main(argv=None):
     parser.add_argument("--report", type=Path, required=True, help="JSON audit output")
     parser.add_argument("--recovery-step-mm", type=float, help="optional per-frame recovery move limit")
     args = parser.parse_args(argv)
+    try:
+        for first, second in combinations((args.archive, args.output, args.report), 2):
+            if (first.resolve() == second.resolve()
+                    or (first.exists() and second.exists() and first.samefile(second))):
+                parser.error("archive, HTML output and JSON report must be distinct files")
+    except (OSError, RuntimeError) as error:
+        parser.error(str(error))
     motions, inputs = load_motions(args.archive)
     limit = None if args.recovery_step_mm is None else args.recovery_step_mm / 1000
     html, profile = viewer.page(100, tuple(TRIALS), motions=motions,
@@ -257,6 +265,7 @@ def main(argv=None):
         'Thorax poses and arm angles derived from the Female 1 Running clips C2 and C11.</p>'
     )
     args.output.write_text(html.replace("</body>", credit + "</body>"), encoding="utf-8")
+    profile["bytes"] = args.output.stat().st_size
     report = {
         "source": {"url": SOURCE, "sha256": SHA256, "license": "CC BY 3.0"},
         "inputs": inputs,

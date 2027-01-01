@@ -256,6 +256,8 @@ def test_repair_comparison_reports_display_holds_and_full_target_misses(tmp_path
     assert interval["side"] in ("L", "R")
     categories = profile["pin_conflict_side_frames_by_category"]["run-unseen"]["repair"]
     assert set(categories) == {"stretch", "compression", "plane_vertex"}
+    incompatible = profile["tracked_incompatible_side_frames"]["run-unseen"]
+    assert incompatible["mesh"] == incompatible["repair"]
 
 
 def test_repair_archived_run_recovers_left_run_but_right_run_is_incompatible():

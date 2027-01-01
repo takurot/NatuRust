@@ -55,6 +55,68 @@ impl Workspace {
         map.checked_frame(positions).ok()
     }
 
+    pub(super) fn recovery(
+        &mut self,
+        map: &VertexMapAdvanced,
+        last: &[Vertex],
+        target: &[Vertex],
+        cap: f64,
+        distance: f64,
+    ) -> Option<AdvancedMeshFrame> {
+        if !distance.is_finite() {
+            return None;
+        }
+        let mut positions: Vec<_> = last
+            .iter()
+            .zip(target)
+            .map(|(&last, &target)| add(last, mul(sub(target, last), cap / distance)))
+            .collect();
+        for &id in &map.landmarks {
+            self.free[id] = !map.fixed[id];
+        }
+        let mut selected = None;
+        for _ in 0..MAX_SWEEPS {
+            let edges = self.edges(map, &mut positions);
+            let faces = self.faces(map, &mut positions);
+            let plane = self.plane(map, &mut positions);
+            for (candidate, &previous) in positions.iter_mut().zip(last) {
+                let step = sub(*candidate, previous);
+                let norm = length(step);
+                if norm > cap {
+                    // Leave headroom for rounding in the checked position difference.
+                    *candidate = add(previous, mul(step, (1.0 - 1e-12) * cap / norm));
+                }
+            }
+            let remaining = positions
+                .iter()
+                .zip(target)
+                .map(|(&candidate, &target)| length(sub(target, candidate)))
+                .fold(0.0, f64::max);
+            if remaining < distance - 1e-10
+                && positions
+                    .iter()
+                    .zip(last)
+                    .all(|(&candidate, &previous)| length(sub(candidate, previous)) <= cap)
+            {
+                if let Ok((normals, diagnostics)) = map.checked_geometry(&positions) {
+                    selected = Some(AdvancedMeshFrame {
+                        positions,
+                        normals,
+                        diagnostics,
+                    });
+                    break;
+                }
+            }
+            if !edges && !faces && !plane {
+                break;
+            }
+        }
+        for &id in &map.landmarks {
+            self.free[id] = false;
+        }
+        selected
+    }
+
     fn edges(&mut self, map: &VertexMapAdvanced, positions: &mut [Vertex]) -> bool {
         let strain = map.max_edge_strain * CONSTRAINT_MARGIN;
         for edge in &map.edges {

@@ -138,3 +138,17 @@ def test_tracker_recovers_without_exceeding_explicit_display_step():
         np.testing.assert_array_equal(current[fixed], vertices[fixed])
         last = current
     np.testing.assert_array_equal(last[landmarks], vertices[landmarks] + displacement)
+
+
+def test_tracker_pin_diagnostics_are_serializable_for_extreme_finite_targets():
+    from json import dumps
+
+    mesh = VertexMapAdvanced(*grid(), collision_plane=[0., 0., 1., 0.])
+    displacement = np.zeros((19, 3))
+    displacement[0] = [-1.7e308, 0., -1.7e308]
+    _, _, diagnostics = mesh.tracker().step(displacement)
+    assert diagnostics["status"] == "held"
+    assert diagnostics["incompatible_pins"]
+    assert diagnostics["pin_conflicts"]["stretch"] is not None
+    assert diagnostics["pin_conflicts"]["stretch"]["distance_m"] is None
+    dumps(diagnostics, allow_nan=False)

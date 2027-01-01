@@ -389,9 +389,11 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None, *, data=N
                     hold_runs[variant] = max(hold_runs[variant], hold_length)
                     if repairing or mapping is constrained:
                         result["pin_strain_conflicts"] += weight * (pin_conflicts > 0)
-                    for reason, held in zip(reasons, rejected):
+                    for frame, (reason, held) in enumerate(zip(reasons, rejected)):
                         if held:
-                            rejection_reasons[variant][reason or "recovery step limited"] += weight
+                            recovery_limited = repairing and diagnostics[frame]["recovery_limited"]
+                            cause = "recovery step limited" if recovery_limited else reason
+                            rejection_reasons[variant][cause or "held"] += weight
                     if mesh_repair:
                         states[variant].append(status)
                         partial = status == PARTIAL
@@ -406,11 +408,7 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None, *, data=N
                                 pin_categories[variant][category] += weight * sum(
                                     d["pin_conflicts"][category] is not None for d in diagnostics
                                 )
-                        elif mapping is constrained:
-                            incompatible = (pin_conflicts > 0) | (proxy_conflicts > 0)
-                        else:
-                            incompatible = np.zeros(len(shown), dtype=bool)
-                        result["incompatible"] += weight * incompatible
+                            result["incompatible"] += weight * incompatible
                     if i == 0:
                         result["first_rejections"][:, s] = rejected
                         result["first_landmark_proxy_conflicts"][:, s] = proxy_conflicts
@@ -438,6 +436,10 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None, *, data=N
                     results[variant]["recovery"].append(np.stack(recovery, axis=1))
             track.append(np.stack(markers, axis=1))
         live[source] = pack_int16(track)
+    for repair_variant, _ in REPAIR_VARIANTS.values():
+        if repair_variant in results:
+            result = results[repair_variant]
+            results[result["baseline"]]["incompatible"] = result["incompatible"]
     for result in results.values():
         result["displacement"] = pack_int16(result.pop("mesh"))
         result["rejections"] = result["rejections"].tolist()
