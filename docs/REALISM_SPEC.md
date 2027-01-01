@@ -176,9 +176,20 @@ evaluation window for both models.
 python tools/mesh_viewer.py --adult --compare --people 100 --experimental-v2 -o comparison-v2.html
 ```
 
-Both panels use the same open technical grid with an added 35 mm attachment
-strip. The constrained mode pins the outer row. The collision proxies pass through
-the chest-coordinate origin. The left plane keeps `Z + 0.20 X ≥ 0`.
+Both panels use the same open technical grid. The default attachment band is
+35 mm wide. The optional `--local-attachment` flag keeps 35 mm through U3,
+widens linearly to 45 mm at U4, and uses 45 mm through U5. The constrained
+mode pins the outer row.
+
+With the local ACCAD Female 1 Running C3D archive, reproduce the 100-person
+stop and left-turn comparison using the Rust tracker. Run the same command
+without `--local-attachment` and with distinct output paths for the 35 mm baseline.
+
+```sh
+python -m validation.realism_accad Female1Running_c3d.zip --local-attachment --recovery-step-mm 60 -o accad-local.html --report accad-local.json
+```
+
+The collision proxies pass through the chest-coordinate origin. The left plane keeps `Z + 0.20 X ≥ 0`.
 The right plane keeps `Z - 0.20 X ≥ 0`. The slope came from the fitted running drive
 across 36 volume and support configurations and both sides. The required
 slope for 1 mm of axial clearance was approximately 0.1632 over those

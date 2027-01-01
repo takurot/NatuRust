@@ -211,6 +211,8 @@ def parse_args(argv):
     parser.add_argument("--compare", action="store_true", help="export the experimental synchronized comparison")
     parser.add_argument("--experimental-v2", action="store_true", help="include experimental V2 physics in --compare")
     parser.add_argument("--mesh-repair", action="store_true", help="compare the experimental Rust mesh tracker")
+    parser.add_argument("--local-attachment", action="store_true",
+                        help="widen the attachment band from 35 to 45 mm near U4 and U5")
     parser.add_argument("--mesh-recovery-step-mm", type=float,
                         help="maximum vertex displacement per tracked recovery frame in millimetres")
     parser.add_argument("--scenario", action="append", help="include a scenario in the comparison (repeatable)")
@@ -232,6 +234,8 @@ def parse_args(argv):
         parser.error("--experimental-v2 requires --compare")
     if not args.compare and args.mesh_repair:
         parser.error("--mesh-repair requires --compare")
+    if not args.compare and args.local_attachment:
+        parser.error("--local-attachment requires --compare")
     if args.mesh_recovery_step_mm is not None:
         if not args.mesh_repair:
             parser.error("--mesh-recovery-step-mm requires --mesh-repair")
@@ -280,7 +284,7 @@ def compare(args):
         cap_m = None if args.mesh_recovery_step_mm is None else args.mesh_recovery_step_mm / 1000
         text, profile = comparison_page(
             args.people, scenarios, experimental_v2=args.experimental_v2,
-            mesh_repair=args.mesh_repair, max_recovery_step_m=cap_m,
+            mesh_repair=args.mesh_repair, max_recovery_step_m=cap_m, local_attachment=args.local_attachment,
         )
         args.output.write_bytes(text.encode("utf-8"))
     except (ValueError, OSError) as error:
