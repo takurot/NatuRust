@@ -1,0 +1,124 @@
+name: publish
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions: {}
+concurrency:
+  group: publish-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Match the release tag to both package versions
+        id: check
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          project = tomllib.loads(Path("crates/naturust-py/pyproject.toml").read_text(encoding="utf-8"))
+          cargo = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          version = project["project"]["version"]
+          rust_version = cargo["workspace"]["package"]["version"]
+          expected_ref = f"refs/tags/v{version}"
+          ref = os.environ["GITHUB_REF"]
+          if version != rust_version or ref != expected_ref:
+              raise SystemExit(f"Expected {expected_ref}; got {ref} (Python {version}, Rust {rust_version})")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"version={version}", file=output)
+          PYTHON
+
+  package:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/package.yml
+    with:
+      upload-sdist: true
+
+  publish-testpypi:
+    if: github.event_name == 'workflow_dispatch'
+    needs: package
+    runs-on: ubuntu-24.04
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          pattern: '{wheel-*,sdist}'
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    if: github.event_name == 'release'
+    needs: package
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/naturust/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          pattern: '{wheel-*,sdist}'
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  smoke:
+    if: ${{ !cancelled() && (needs.publish-testpypi.result == 'success' || needs.publish-pypi.result == 'success') }}
+    needs: [version, publish-testpypi, publish-pypi]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      INDEX_URL: ${{ github.event_name == 'release' && 'https://pypi.org/simple/' || 'https://test.pypi.org/simple/' }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install the published wheel with and without NumPy
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          python -m venv base
+          for attempt in 1 2 3 4 5 6; do
+            if base/bin/python -m pip download --index-url "$INDEX_URL" \
+                --no-deps --only-binary=:all: --dest wheels "naturust==$VERSION"; then
+              break
+            fi
+            if [[ "$attempt" == 6 ]]; then exit 1; fi
+            sleep 10
+          done
+          wheels=(wheels/naturust-*.whl)
+          test "${#wheels[@]}" -eq 1
+          base/bin/python -m pip install "${wheels[0]}"
+          base/bin/python -I -c 'from importlib.util import find_spec; assert find_spec("numpy") is None'
+          python -m venv with-numpy
+          with-numpy/bin/python -m pip install --index-url https://pypi.org/simple/ "${wheels[0]}[numpy]"
+          with-numpy/bin/python -I -c 'import numpy'
+          for interpreter in base/bin/python with-numpy/bin/python; do
+            "$interpreter" -I - <<'PYTHON'
+          import naturust
+
+          model = naturust.SwayModel(400, "bra", adult=True)
+          assert set(model.step(1 / 60, naturust.AT_REST)) == set(naturust.POINTS)
+          PYTHON
+          done
