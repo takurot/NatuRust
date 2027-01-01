@@ -7,12 +7,21 @@ spreads the displacement of the 19 points over mesh vertices.
 
 - Experimental. The model was compared with FEM, not with measurements on people.
 - Adult bodies only: `SwayModel` requires `adult=True`.
-- Not published on PyPI. From a clone of the repository, with Rust 1.85 or later:
+
+## Install
+
+Install from PyPI with CPython 3.9 or later:
+
+```bash
+python -m pip install naturust
+```
+
+Use `python -m pip install 'naturust[numpy]'` for `SwayModel.run()` and `VertexMap`. Wheels are available for
+Linux x86-64 (glibc 2.28 or later) and Windows x86-64. Building from the source distribution, including on macOS,
+requires Rust 1.85 or later. To install from a clone with Rust:
 
 ```bash
 pip install "./crates/naturust-py[numpy]"
 ```
-
-NumPy is needed only for `run()` and `VertexMap`.
 
 Usage and measured speed: [docs/RUST.md](https://github.com/takurot/NatuRust/blob/main/docs/RUST.md). License: MIT.
