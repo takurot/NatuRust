@@ -100,6 +100,11 @@ def test_visual_metrics_compare_same_held_frames_and_measure_exact_reentry():
         {"model": "400 mL, none", "side": "L", "frames": 1, "start_s": 1, "end_s": 1},
     ]
 
+    assert results["repair"]["gap_over_30_mm_side_frames"] == 0
+    data["scale_m"] = .01
+    html = '<script id="data" type="application/json">' + json.dumps(data) + '</script>'
+    assert visual_metrics(html)["stop"]["repair"]["gap_over_30_mm_side_frames"] == 2
+
 
 def test_cli_rejects_aliased_outputs_before_opening_archive(tmp_path, capsys):
     from validation.realism_accad import main

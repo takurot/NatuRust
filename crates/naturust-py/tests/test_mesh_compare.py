@@ -134,15 +134,32 @@ def test_pin_strain_bound_uses_edge_paths():
     assert bounds.conflicts(np.array([[[.025, 0, 0]], [[.031, 0, 0]]])).tolist() == [0, 1]
 
 
+def test_local_attachment_export_uses_45_mm_from_u4_through_u5(tmp_path):
+    done, output = generate(tmp_path, "--adult", "--scenario", "synthetic",
+                            "--local-attachment", "--profile")
+    assert done.returncode == 0, done.stderr
+    _, data = payloads(output)
+    columns = data["shape"][1]
+    stride = (columns - 1) // 4
+    vertices = np.frombuffer(base64.b64decode(data["models"][0]["rest"][0]), dtype="<f4").reshape(-1, 3)
+    widths = np.linalg.norm(vertices[:columns] - vertices[columns:2 * columns], axis=1)
+    assert widths[[0, 2 * stride, 2 * stride + 1, 3 * stride, columns - 1]] == pytest.approx(
+        [.035, .035, .035 + .01 / stride, .045, .045]
+    )
+    assert json.loads(done.stdout)["attachment_max_m"] == pytest.approx(.045)
+
+
 @pytest.mark.parametrize("tier", ["FINE", "COARSE"])
-def test_wide_attachment_builds_all_comparison_configurations(tier):
+@pytest.mark.parametrize("local_attachment", [False, True])
+def test_wide_attachment_builds_all_comparison_configurations(tier, local_attachment):
     import naturust
     from tools import mesh_compare as compare
 
     for volume in naturust.VOLUMES_ML:
         for condition in naturust.CONDITIONS:
             for side in ("L", "R"):
-                rig = compare.setup(volume, condition, side, getattr(compare, tier))
+                rig = compare.setup(volume, condition, side, getattr(compare, tier),
+                                    local_attachment=local_attachment)
                 offsets, diagnostics = compare.constrained(rig, np.zeros((1, 19, 3)))
                 assert diagnostics[0]["rejection"] is None
                 assert not offsets.any()

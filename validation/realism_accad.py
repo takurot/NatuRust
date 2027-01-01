@@ -230,6 +230,7 @@ def visual_metrics(html):
                 "side_frames": len(data["people"]) * frames * 2,
                 "baseline_held_gap_p95_mm": float(np.quantile(old_held_gap, .95)) if len(old_held_gap) else None,
                 "max_gap_mm": float(gap.max()),
+                "gap_over_30_mm_side_frames": int(np.sum((gap > 30) * copies[:, None, None])),
                 "max_recovery_step_mm": float(recovery.max()) if len(recovery) else None,
                 "p95_recovery_step_mm": float(np.quantile(recovery, .95)) if len(recovery) else None,
                 "max_step_into_exact_mm": float(into_exact.max()) if len(into_exact) else None,
@@ -246,6 +247,8 @@ def main(argv=None):
     parser.add_argument("archive", type=Path, help="local ACCAD Female 1 Running C3D ZIP")
     parser.add_argument("-o", "--output", type=Path, required=True, help="offline HTML output")
     parser.add_argument("--report", type=Path, required=True, help="JSON audit output")
+    parser.add_argument("--local-attachment", action="store_true",
+                        help="widen the attachment band from 35 to 45 mm near U4 and U5")
     parser.add_argument("--recovery-step-mm", type=float, help="optional per-frame recovery move limit")
     args = parser.parse_args(argv)
     try:
@@ -260,7 +263,8 @@ def main(argv=None):
     html, profile = viewer.page(100, tuple(TRIALS), motions=motions,
                                 scenario_labels={key: label for key, (_, label) in TRIALS.items()},
                                 provenance={key: PROVENANCE for key in TRIALS},
-                                mesh_repair=True, max_recovery_step_m=limit)
+                                mesh_repair=True, max_recovery_step_m=limit,
+                                local_attachment=args.local_attachment)
     credit = (
         '<p>Motion by <a href="https://accad.osu.edu/research/motion-lab/mocap-system-and-data">'
         'ACCAD / The Ohio State University Open Motion Project</a> · '

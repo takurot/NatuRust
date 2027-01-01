@@ -59,6 +59,7 @@ TRACK_VARIANTS = {
 }
 SCALE_M = 0.00001
 ATTACHMENT_M = 0.035
+LOCAL_ATTACHMENT_MAX_M = 0.045
 MAX_EDGE_STRAIN = 0.5
 CHEST_PROXY_SLOPE = 0.20
 PLANE_TOLERANCE_M = 1e-9
@@ -137,13 +138,18 @@ class Rig(NamedTuple):
     pin_bounds: PinStrainBounds
 
 
-def setup(volume, condition, side, steps):
+def setup(volume, condition, side, steps, *, local_attachment=False):
     model = naturust.SwayModel(volume, condition, adult=True, side=side)
     surf = surface(model.rest, steps)
     _, cols = surf.shape
     first, second = surf.vertices[:cols], surf.vertices[cols:2*cols]
     outward = first - second
-    attachment = first + ATTACHMENT_M * outward / np.linalg.norm(outward, axis=1, keepdims=True)
+    width = ATTACHMENT_M
+    if local_attachment:
+        start, full = (surf.points[naturust.POINTS.index(name)] % cols for name in ("U3", "U4"))
+        ramp = np.clip((np.arange(cols) - start) / (full - start), 0, 1)
+        width = (ATTACHMENT_M + (LOCAL_ATTACHMENT_MAX_M - ATTACHMENT_M) * ramp)[:, None]
+    attachment = first + width * outward / np.linalg.norm(outward, axis=1, keepdims=True)
     vertices = np.concatenate((attachment, surf.vertices))
     points = surf.points + cols
     quads = np.concatenate((
@@ -473,11 +479,12 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None, *, data=N
 
 
 def page(people, scenarios, experimental_v2=False, *, motions=None, provenance=None, scenario_labels=None,
-         mesh_repair=False, max_recovery_step_m=None):
+         mesh_repair=False, max_recovery_step_m=None, local_attachment=False):
     start = perf_counter()
     cases = list(dict.fromkeys([(400.0, "none"), *(person(i)[:2] for i in range(people - 1))]))
     steps = FINE if people <= 16 else COARSE
-    rigs = [[setup(volume, condition, side, steps) for side in SIDES] for volume, condition in cases]
+    rigs = [[setup(volume, condition, side, steps, local_attachment=local_attachment) for side in SIDES]
+            for volume, condition in cases]
     labels = VARIANTS
     sources = ("v1", "input")
     physics_models = None
@@ -553,5 +560,6 @@ def page(people, scenarios, experimental_v2=False, *, motions=None, provenance=N
         }
     profile.update(total_s=perf_counter() - start, bytes=len(text.encode("utf-8")),
                    people=people, unique_models=len(cases), vertices_per_side=len(rigs[0][0].vertices),
-                   scenarios=list(scenarios), attachment_m=ATTACHMENT_M)
+                   scenarios=list(scenarios), attachment_m=ATTACHMENT_M,
+                   attachment_max_m=LOCAL_ATTACHMENT_MAX_M if local_attachment else ATTACHMENT_M)
     return text, profile
