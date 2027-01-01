@@ -35,18 +35,8 @@ python -m pip install naturust
 ```
 
 Use `python -m pip install 'naturust[numpy]'` for `SwayModel.run()` and `VertexMap`. PyPI provides wheels for Linux
-x86-64 (glibc 2.28 or later) and Windows x86-64. Building from the source distribution or this checkout, including on
-macOS, requires [Rust](https://rustup.rs) 1.85 or later.
-
-To install from this repository:
-
-```bash
-git clone https://github.com/takurot/NatuRust
-cd NatuRust
-python3 -m venv .venv
-. .venv/bin/activate
-pip install "./crates/naturust-py[numpy]"
-```
+x86-64 (glibc 2.28 or later) and Windows x86-64. On platforms without a wheel, including macOS, pip builds the
+source distribution using [Rust](https://rustup.rs) 1.85 or later.
 
 ## Use
 
