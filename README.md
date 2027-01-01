@@ -28,8 +28,17 @@ Give it the motion of the thorax; it returns the displacement of 19 points on th
 
 ## Install
 
-You need [Rust](https://rustup.rs) 1.85 or later and Python 3.9 or later. **Nothing is published on crates.io or
-PyPI.** Install from this repository:
+With CPython 3.9 or later, install [`naturust` from PyPI](https://pypi.org/project/naturust/):
+
+```bash
+python -m pip install naturust
+```
+
+Use `python -m pip install 'naturust[numpy]'` for `SwayModel.run()` and `VertexMap`. PyPI provides wheels for Linux
+x86-64 (glibc 2.28 or later) and Windows x86-64. Building from the source distribution or this checkout, including on
+macOS, requires [Rust](https://rustup.rs) 1.85 or later.
+
+To install from this repository:
 
 ```bash
 git clone https://github.com/takurot/NatuRust

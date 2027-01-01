@@ -26,7 +26,15 @@ NatuRustは、るーさんの [NatuPy](https://github.com/mino-minomushi/NatuPy)
 
 ## 入れ方
 
-[Rust](https://rustup.rs) 1.85以上と、Python 3.9以上が必要です。**crates.ioにもPyPIにも公開していません。** このリポジトリから入れてください。
+CPython 3.9 以上で [`naturust` を PyPI からインストール](https://pypi.org/project/naturust/)できます。
+
+```bash
+python -m pip install naturust
+```
+
+`SwayModel.run()` や `VertexMap` を使う場合は `python -m pip install 'naturust[numpy]'` を実行してください。PyPI では Linux x86-64（glibc 2.28 以上）と Windows x86-64 向けに wheel を配布します。macOS などでソース配布物からビルドする場合や、このリポジトリからインストールする場合は [Rust](https://rustup.rs) 1.85 以上が必要です。
+
+このリポジトリからインストールする場合は、以下を実行してください。
 
 ```bash
 git clone https://github.com/takurot/NatuRust
