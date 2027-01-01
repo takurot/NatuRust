@@ -1,5 +1,6 @@
 mod intersection;
 mod topology;
+mod tracking;
 
 use std::fmt;
 use std::mem::size_of;
@@ -9,6 +10,9 @@ use crate::{Point, Points};
 
 use intersection::TriangleTree;
 use topology::{Edge, Topology};
+pub use tracking::{
+    MeshPinConflicts, MeshPinDistanceViolation, MeshTracker, MeshTrackingStatus, TrackedMeshFrame,
+};
 
 const LANDMARK_COUNT: usize = Point::ALL.len();
 const VOLUME_LIMIT: f64 = 0.05;
@@ -230,22 +234,19 @@ impl VertexMapAdvanced {
             return Ok(self.rest_frame());
         }
 
-        let mut positions: Vec<_> = self
-            .rest
-            .iter()
-            .zip(&self.weights)
-            .map(|(&r, weights)| {
-                let delta = weights
-                    .iter()
-                    .zip(displacement)
-                    .fold([0.0; 3], |sum, (&w, &d)| add(sum, mul(d, w)));
-                add(r, delta)
-            })
-            .collect();
+        let mut positions = self.interpolated(displacement);
         if let Some(cage) = &self.cage {
             cage.project(&mut positions, &self.triangles);
         }
         self.checked_frame(positions)
+    }
+
+    fn interpolated(&self, displacement: &[Vertex; LANDMARK_COUNT]) -> Vec<Vertex> {
+        self.rest
+            .iter()
+            .zip(&self.weights)
+            .map(|(&rest, weights)| add(rest, weighted_delta(weights, displacement)))
+            .collect()
     }
 
     fn rest_frame(&self) -> AdvancedMeshFrame {
@@ -263,6 +264,18 @@ impl VertexMapAdvanced {
     }
 
     fn checked_frame(&self, positions: Vec<Vertex>) -> Result<AdvancedMeshFrame, MeshMapError> {
+        let (normals, diagnostics) = self.checked_geometry(&positions)?;
+        Ok(AdvancedMeshFrame {
+            positions,
+            normals,
+            diagnostics,
+        })
+    }
+
+    fn checked_geometry(
+        &self,
+        positions: &[Vertex],
+    ) -> Result<(Vec<Vertex>, MeshDiagnostics), MeshMapError> {
         let mut diagnostics = MeshDiagnostics {
             max_edge_strain: 0.0,
             volume_error: None,
@@ -274,7 +287,7 @@ impl VertexMapAdvanced {
             return Err(rejected(MeshFrameViolation::NonFiniteGeometry, diagnostics));
         }
         diagnostics.volume_error = self.cage.as_ref().map(|cage| {
-            (signed_volume(&positions, &self.triangles, cage.origin) / cage.volume - 1.0).abs()
+            (signed_volume(positions, &self.triangles, cage.origin) / cage.volume - 1.0).abs()
         });
         diagnostics.penetrating_vertices = self.plane.as_ref().map_or(0, |plane| {
             positions.iter().filter(|&&p| plane.penetrates(p)).count()
@@ -288,7 +301,7 @@ impl VertexMapAdvanced {
                 _ => diagnostics.inverted_triangles += 1,
             }
         }
-        diagnostics.max_edge_strain = max_edge_strain(&positions, &self.edges);
+        diagnostics.max_edge_strain = max_edge_strain(positions, &self.edges);
 
         let violation = if diagnostics.penetrating_vertices > 0 {
             Some(MeshFrameViolation::PlanePenetration)
@@ -316,16 +329,12 @@ impl VertexMapAdvanced {
 
         normalize(&mut normals)
             .ok_or_else(|| rejected(MeshFrameViolation::NonFiniteGeometry, diagnostics))?;
-        let self_intersections = self.tree.intersections(&positions, &self.triangles);
+        let self_intersections = self.tree.intersections(positions, &self.triangles);
         diagnostics.self_intersections = Some(self_intersections);
         if self_intersections > 0 {
             return Err(rejected(MeshFrameViolation::SelfIntersection, diagnostics));
         }
-        Ok(AdvancedMeshFrame {
-            positions,
-            normals,
-            diagnostics,
-        })
+        Ok((normals, diagnostics))
     }
 }
 
@@ -536,6 +545,15 @@ fn cross_with_roundoff(a: Vertex, b: Vertex) -> (Vertex, Vertex) {
 
 fn add(a: Vertex, b: Vertex) -> Vertex {
     std::array::from_fn(|i| a[i] + b[i])
+}
+
+fn weighted_delta(weights: &[f64; LANDMARK_COUNT], motion: &[Vertex; LANDMARK_COUNT]) -> Vertex {
+    weights
+        .iter()
+        .zip(motion)
+        .fold([0.0; 3], |sum, (&weight, &delta)| {
+            add(sum, mul(delta, weight))
+        })
 }
 
 fn sub(a: Vertex, b: Vertex) -> Vertex {

@@ -210,6 +210,9 @@ def parse_args(argv):
                         help=f"1 to {MAX_PEOPLE} (default {DEFAULT_PEOPLE}, or 1 with --compare)")
     parser.add_argument("--compare", action="store_true", help="export the experimental synchronized comparison")
     parser.add_argument("--experimental-v2", action="store_true", help="include experimental V2 physics in --compare")
+    parser.add_argument("--mesh-repair", action="store_true", help="compare the experimental Rust mesh tracker")
+    parser.add_argument("--mesh-recovery-step-mm", type=float,
+                        help="maximum vertex displacement per tracked recovery frame in millimetres")
     parser.add_argument("--scenario", action="append", help="include a scenario in the comparison (repeatable)")
     parser.add_argument("--profile", action="store_true", help="print comparison export timings as JSON")
     parser.add_argument("-o", "--output", type=Path, default=Path("mesh.html"))
@@ -227,6 +230,13 @@ def parse_args(argv):
         parser.error("--scenario and --profile require --compare")
     if not args.compare and args.experimental_v2:
         parser.error("--experimental-v2 requires --compare")
+    if not args.compare and args.mesh_repair:
+        parser.error("--mesh-repair requires --compare")
+    if args.mesh_recovery_step_mm is not None:
+        if not args.mesh_repair:
+            parser.error("--mesh-recovery-step-mm requires --mesh-repair")
+        if not math.isfinite(args.mesh_recovery_step_mm) or args.mesh_recovery_step_mm / 1000 <= 0:
+            parser.error("--mesh-recovery-step-mm must be finite and positive")
     if args.people is None:
         args.people = 1 if args.compare else DEFAULT_PEOPLE
     return args
@@ -254,6 +264,9 @@ def compare(args):
     if args.experimental_v2 and not hasattr(naturust, "BiomechanicsV2"):
         print("mesh_viewer.py: --experimental-v2 requires the current NatuRust Python bindings", file=sys.stderr)
         return 2
+    if args.mesh_repair and not hasattr(naturust.VertexMapAdvanced, "tracker"):
+        print("mesh_viewer.py: --mesh-repair requires the current NatuRust Python bindings", file=sys.stderr)
+        return 2
     if __package__:
         from .mesh_compare import DEFAULT_SCENARIOS, SCENARIOS, page as comparison_page
     else:
@@ -264,7 +277,11 @@ def compare(args):
         print(f"mesh_viewer.py: --scenario must be one of {', '.join(SCENARIOS)}", file=sys.stderr)
         return 2
     try:
-        text, profile = comparison_page(args.people, scenarios, experimental_v2=args.experimental_v2)
+        cap_m = None if args.mesh_recovery_step_mm is None else args.mesh_recovery_step_mm / 1000
+        text, profile = comparison_page(
+            args.people, scenarios, experimental_v2=args.experimental_v2,
+            mesh_repair=args.mesh_repair, max_recovery_step_m=cap_m,
+        )
         args.output.write_bytes(text.encode("utf-8"))
     except (ValueError, OSError) as error:
         print(f"mesh_viewer.py: {error}", file=sys.stderr)

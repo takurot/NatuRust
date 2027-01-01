@@ -110,3 +110,56 @@ reports 5,174,888 bytes. The respective output arrays use 240,000 and
 that measured both maps, including its inputs and scratch buffers.
 The benchmark times mesh operations on the same grid. Its frame times
 include different outputs and checks and exclude the model and renderer.
+
+## Track a sequence
+
+The experimental `MeshTracker` uses the stateless map as its first attempt at
+each frame. When the map rejects a frame, it checks incompatible hard pins before
+trying a bounded local repair. Repair moves only free vertices and checks the
+result against the original rest geometry. When the target remains infeasible,
+a direction-selective partial update can move the surface toward it. The
+tracker also supports a maximum vertex move per frame when returning from a
+partial update or hold. This limit is in metres and applies only during
+recovery. Partial and held surfaces retain the previous valid shape wherever
+the constraints prevent movement.
+
+A tracked frame reports its displayed geometry and one of three statuses.
+`exact` satisfies the current landmark targets, `partial` updates the surface
+without satisfying every target, and `held` keeps the previous surface. Plot
+the original landmarks independently of tracked geometry. The rejection reason
+describes the original stateless attempt and can be present on an exactly
+repaired frame. Construct a separate tracker per side and reset it before each
+new sequence.
+
+In Rust, construct a tracker with
+`MeshTracker::new(Arc::new(map), max_recovery_step_m)` and call `step` for
+each landmark displacement. In Python, use:
+
+```python
+tracker = mesh.tracker(max_recovery_step_m=0.06)
+positions, normals, diagnostics = tracker.step(displacement)
+tracker.reset()
+```
+
+Add `--mesh-repair` to the comparison viewer to select the tracked surface in
+panel B. `--mesh-recovery-step-mm` sets an optional limit. The viewer uses
+the limit per displayed frame. The 60 mm value used in the validation below
+is an engineering comparison setting.
+
+```sh
+python -m pip install ezc3d
+curl -fLO https://accad.osu.edu/sites/accad.osu.edu/files/Female1Running_c3d.zip
+python -m validation.realism_accad Female1Running_c3d.zip \
+    -o accad-100.html --report accad-100.json --recovery-step-mm 60
+cargo run --release --locked -p naturust-bench --example mesh_advanced
+```
+
+The ACCAD validation uses the installed NatuRust wheel with NumPy support. It
+checks the archive checksum, derives 60 Hz chest and arm input from the 120 Hz
+stop and left 90° turn captures, and exports an offline comparison of 100
+people using 36 repeated body configurations. The audit reports the longest
+hold, partial updates, missed landmark targets, surface-to-target deviations and
+recovery motion. ACCAD provides the body motion input. The 19 landmarks and
+surface displacements are NatuRust model outputs. The motion data comes from
+the [ACCAD Open Motion Project](https://accad.osu.edu/research/motion-lab/mocap-system-and-data)
+under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).

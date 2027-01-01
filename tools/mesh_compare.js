@@ -207,7 +207,7 @@ class Pane {
     this.canvas.dataset.timeS = state.case.time_s[state.frame];
     this.panel.dataset.frame = state.frame;
     this.panel.dataset.variant = variant;
-    this.metrics.textContent = readout(state.case.variants[variant], state.frame, people);
+    this.metrics.textContent = readout(state.case.variants[variant], state.frame, people, state.baseline !== "v1");
   }
 }
 
@@ -222,39 +222,61 @@ function fit(canvas) {
   return { width, height };
 }
 
-function readout(variant, frame, people) {
+function readout(variant, frame, people, traceSurface) {
   const diagnostic = variant.diagnostics[frame];
   const result = [];
   const held = ["L", "R"].filter((_, side) => variant.first_rejections[frame][side]);
   if (held.length) result.push(held.join("/") + " mesh held · live landmarks shown");
+  const partial = ["L", "R"].filter((_, side) => variant.first_partials?.[frame][side]);
+  if (partial.length) result.push(partial.join("/") + " partial mesh update · live landmarks shown");
+  if (variant.partials && people > 1) {
+    const updated = variant.partials[frame], heldCount = variant.rejections[frame];
+    result.push(`${2 * people - updated - heldCount} exact · ${updated} partial · ${heldCount} held sides`);
+  }
   for (const [i, side] of ["L", "R"].entries()) {
     const count = variant.first_landmark_proxy_conflicts[frame][i];
     if (count) result.push(`${side} ${count} ${count === 1 ? "landmark" : "landmarks"} beyond chest proxy`);
     const pinConflicts = variant.first_pin_strain_conflicts[frame][i];
     if (pinConflicts) result.push(`${side} pinned targets exceed the edge-strain bound`);
   }
+  const geometry = [];
   const percent = (key, label) => {
-    if (Number.isFinite(diagnostic[key])) result.push(label + " " + (100 * diagnostic[key]).toFixed(1) + "%");
+    if (Number.isFinite(diagnostic[key])) geometry.push(label + " " + (100 * diagnostic[key]).toFixed(1) + "%");
   };
   percent("max_edge_strain", "L max edge strain");
   percent("volume_error", "Volume error");
   for (const [key, name] of [["inverted_triangles", "inversions"], ["penetrating_vertices", "penetrations"],
                               ["self_intersections", "intersections"]])
-    if (Number.isFinite(diagnostic[key])) result.push(diagnostic[key] + " " + name);
+    if (Number.isFinite(diagnostic[key])) geometry.push(diagnostic[key] + " " + name);
+  if (geometry.length && !diagnostic.status && variant.first_rejections[frame][0])
+    result.push("Rejected candidate (L) · " + geometry.join(" · "));
+  else
+    result.push(...geometry);
+  const metricLabel = traceSurface ? "Live landmarks · " : "";
   if (variant.stop) {
     const { settling_s, residual_ratio } = variant.stop;
-    result.push(Number.isFinite(settling_s) ? "N3 settling " + settling_s.toFixed(3) + " s" : "N3 settling unavailable");
-    if (Number.isFinite(residual_ratio)) result.push("N3 residual " + (residual_ratio * 100).toFixed(1) + "%");
+    const settling = Number.isFinite(settling_s) ? settling_s.toFixed(3) + " s" : "unavailable";
+    result.push(metricLabel + "N3 settling " + settling);
+    if (Number.isFinite(residual_ratio)) result.push(metricLabel + "N3 residual " + (residual_ratio * 100).toFixed(1) + "%");
   }
-  if (variant.metrics) result.push("FEM RMSE " + (1000 * variant.metrics.rmse_m).toFixed(3) + " mm");
+  if (variant.metrics) result.push(metricLabel + "FEM RMSE " + (1000 * variant.metrics.rmse_m).toFixed(3) + " mm");
   if (people > 1) {
-    for (const [counts, detail] of [[variant.rejections, "rejected"], [variant.landmark_proxy_conflicts, "with landmarks beyond proxy"],
-                                    [variant.pin_strain_conflicts, "with incompatible pins"]]) {
+    const crowd = [[variant.landmark_proxy_conflicts, "with landmarks beyond proxy"],
+                   [variant.incompatible ?? variant.pin_strain_conflicts, "with incompatible pins"]];
+    if (!variant.partials) crowd.unshift([variant.rejections, "rejected"]);
+    for (const [counts, detail] of crowd) {
       const count = counts[frame];
       if (count) result.push(`${count} ${count === 1 ? "side" : "sides"} ${detail} in exported crowd`);
     }
   }
   return result.join(" · ") || "Diagnostics unavailable";
+}
+
+function scenarioDescription(scenario) {
+  if (scenario.reference) return "FEM RMSE uses all scored frames and the archived chest drive.";
+  if (scenario.reference_quality) return "FEM overlay unavailable for this quality flag: " + scenario.reference_quality + ".";
+  if (scenario.custom_motion) return "The motion input is external. Surfaces and white landmarks are model predictions.";
+  return "The timestamped path uses the same synthetic pose motion. No measured human tracks are included.";
 }
 
 function stroke(context, series, toX, toY) {
@@ -308,7 +330,10 @@ function chart(canvas, curves, { cursor, stop, xlabel, ylabel, active }) {
 function curves(state) {
   const point = data.landmarks.indexOf("N3");
   const { reference, time_s: times, variants } = state.case;
-  const source = [variants.v1, variants[state.variant]].map(v => v.landmarks_m.map(frame => frame[point]));
+  const source = [variants[state.baseline], variants[state.variant]].map(v => {
+    const frames = variants[state.variant].baseline ? v.surface_landmarks_m : v.landmarks_m;
+    return frames.map(frame => frame[point]);
+  });
   if (reference) source.push(reference.display_m.map(frame => frame[point]));
   const style = [[], [5, 3], [2, 3]];
   const axes = ["#ff9988", "#70d6bf", "#9cb8ff"];
@@ -329,7 +354,7 @@ function drawCharts(state) {
 }
 
 const state = {
-  case: null, frame: 0, variant: "", playing: false, request: null, clock: null,
+  case: null, frame: 0, variant: "", baseline: "v1", playing: false, request: null, clock: null,
   generation: 0, loading: false, failed: false,
 };
 const panes = [];
@@ -385,7 +410,7 @@ function tick(now) {
   const visible = byId("fem").checked && state.case.reference;
   const fem = visible ? state.case.reference.display_m[state.frame] : null;
   const start = performance.now();
-  panes[0].draw(state, "v1", count, fem);
+  panes[0].draw(state, state.baseline, count, fem);
   panes[1].draw(state, state.variant, count, fem);
   const drawMs = performance.now() - start;
   drawCharts(state);
@@ -416,11 +441,12 @@ async function select(reset) {
     variantSelect.replaceChildren();
     for (const key of Object.keys(scenario.variants))
       if (key !== "v1") variantSelect.add(new Option(data.variants[key], key));
-    variantSelect.value = "mesh";
+    variantSelect.value = ["repair-combined", "repair", "mesh"].find(key => key in scenario.variants);
   }
   const choice = variantSelect.value;
   try {
-    const variants = [scenario.variants.v1, scenario.variants[choice]];
+    const baseline = scenario.variants[choice].baseline ?? "v1";
+    const variants = [scenario.variants[baseline], scenario.variants[choice]];
     const count = scenario.time_s.length;
     const tracks = new Map();
     for (const { source } of variants) {
@@ -435,19 +461,21 @@ async function select(reset) {
     const firstFrame = reset || state.case !== scenario ? 0 : state.frame;
     state.case = scenario;
     state.variant = choice;
+    state.baseline = baseline;
     state.curves = curves(state);
     state.loading = false;
     frameInput.max = scenario.time_s.length - 1;
     position(firstFrame);
+    byId("title-a").textContent = "A · " + (baseline === "v1" ? "V1 Gaussian" : data.variants[baseline]);
     byId("provenance").textContent = scenario.provenance;
     byId("overlay").hidden = byId("fem-key").hidden = !scenario.reference;
-    byId("trace-title").textContent = scenario.stop_s === null ? "N3 displacement by axis" : "Stop response · N3";
+    const n3 = baseline === "v1" ? "N3" : "Displayed surface N3";
+    byId("trace-title").textContent = scenario.stop_s === null ? n3 + " displacement by axis" : "Stop response · " + n3;
     byId("detail").textContent = `${data.models[0].label}, left side · Trace colors X coral, Y green, Z blue. ` +
       "A solid, B dashed, FEM dotted. The rendered grid is an open technical surface. " +
       (choice === "physics" ? "V2 uses the same chest drive and Gaussian mesh as A. Its independent validation is pending. " : "") +
-      (scenario.reference ? "FEM RMSE uses all scored frames and the archived chest drive." :
-       scenario.reference_quality ? "FEM overlay unavailable for this quality flag: " + scenario.reference_quality + "." :
-       "The timestamped path uses the same synthetic pose motion. No measured human tracks are included.");
+      (baseline === "v1" ? "" : "A and B use the same landmarks. The traces follow the displayed mesh. ") +
+      scenarioDescription(scenario);
     play.disabled = frameInput.disabled = byId("prev").disabled = byId("next").disabled = false;
     schedule();
   } catch (error) {

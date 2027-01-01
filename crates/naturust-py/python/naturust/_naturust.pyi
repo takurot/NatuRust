@@ -1,10 +1,10 @@
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, SupportsFloat, SupportsIndex, TypedDict, Union, final
+from typing import Any, Literal, NoReturn, SupportsFloat, SupportsIndex, TypedDict, Union, final
 
 import numpy as np
 import numpy.typing as npt
 
-__all__ = ["BiomechanicsV2", "BodyProfile", "CausalDriveFilter", "MeshFrameError", "NotAdultError",
+__all__ = ["BiomechanicsV2", "BodyProfile", "CausalDriveFilter", "MeshFrameError", "MeshTracker", "NotAdultError",
            "ProfileModel", "SwayModel", "VertexMap",
            "VertexMapAdvanced", "arm_swing", "drive_from_poses", "drive_from_timed_poses"]
 
@@ -194,6 +194,23 @@ class _MeshDiagnostics(TypedDict):
     penetrating_vertices: int
     self_intersections: int | None
 
+class _MeshPinDistanceViolation(TypedDict):
+    vertices: tuple[int, int]
+    distance_m: float | None
+    limit_m: float | None
+
+class _MeshPinConflicts(TypedDict):
+    stretch: _MeshPinDistanceViolation | None
+    compression: _MeshPinDistanceViolation | None
+    plane_vertex: int | None
+
+class _TrackedMeshDiagnostics(_MeshDiagnostics):
+    status: Literal["exact", "partial", "held"]
+    rejection: str | None
+    incompatible_pins: bool
+    recovery_limited: bool
+    pin_conflicts: _MeshPinConflicts
+
 class MeshFrameError(ValueError):
     diagnostics: _MeshDiagnostics | None
 
@@ -215,3 +232,12 @@ class VertexMapAdvanced:
     def apply(
         self, displacement: _Displacement
     ) -> tuple[np.ndarray[Any, np.dtype[np.float64]], np.ndarray[Any, np.dtype[np.float64]], _MeshDiagnostics]: ...
+    def tracker(self, *, max_recovery_step_m: float | None = None) -> MeshTracker: ...
+
+@final
+class MeshTracker:
+    def __new__(cls, _factory_only: NoReturn, /) -> MeshTracker: ...
+    def step(
+        self, displacement: _Displacement
+    ) -> tuple[np.ndarray[Any, np.dtype[np.float64]], np.ndarray[Any, np.dtype[np.float64]], _TrackedMeshDiagnostics]: ...
+    def reset(self) -> None: ...

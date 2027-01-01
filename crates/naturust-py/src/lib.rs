@@ -48,6 +48,7 @@ fn _naturust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<profile::ProfileModel>()?;
     m.add_class::<vertex_map::VertexMap>()?;
     m.add_class::<vertex_map_advanced::VertexMapAdvanced>()?;
+    m.add_class::<vertex_map_advanced::MeshTracker>()?;
     m.add(
         "MeshFrameError",
         m.py().get_type::<vertex_map_advanced::MeshFrameError>(),

@@ -48,6 +48,10 @@ VARIANTS = {
     "combined": "V1 · timestamped input + constrained mesh",
 }
 PHYSICS_LABEL = "Experimental V2 · no learned history"
+REPAIR_VARIANTS = {
+    "v1": ("repair", "V1 · tracked mesh repair"),
+    "input": ("repair-combined", "V1 · timestamped input + tracked mesh repair"),
+}
 TRACK_VARIANTS = {
     "v1": ("v1", "mesh"),
     "input": ("input", "combined"),
@@ -59,6 +63,8 @@ MAX_EDGE_STRAIN = 0.5
 CHEST_PROXY_SLOPE = 0.20
 PLANE_TOLERANCE_M = 1e-9
 SIDES = ("L", "R")
+EXACT, PARTIAL, HELD = range(3)
+TRACKING_STATUS = {"exact": EXACT, "partial": PARTIAL, "held": HELD}
 
 
 class Motion(NamedTuple):
@@ -220,6 +226,16 @@ def constrained(rig, landmarks):
     return np.asarray(offsets), diagnostics
 
 
+def tracked(rig, landmarks, max_recovery_step_m):
+    tracker = rig.mesh.tracker(max_recovery_step_m=max_recovery_step_m)
+    offsets, diagnostics = [], []
+    for landmark in landmarks:
+        positions, _, diagnostic = tracker.step(landmark)
+        offsets.append(positions - rig.vertices)
+        diagnostics.append(diagnostic)
+    return np.asarray(offsets), diagnostics
+
+
 def quantize(values):
     limits = np.iinfo(np.int16)
     rounded = np.round(values / SCALE_M)
@@ -239,11 +255,30 @@ def shown_frames(times, start):
 
 
 def longest_hold(rejected):
-    longest = current = 0
-    for held in rejected:
+    return longest_run(rejected)[1]
+
+
+def longest_run(rejected):
+    start = longest = current = 0
+    for i, held in enumerate(rejected):
         current = current + 1 if held else 0
-        longest = max(longest, current)
-    return longest
+        if current > longest:
+            longest = current
+            start = i - current + 1
+    return start, longest
+
+
+def record_longest_run(records, variant, mask, times, model, side):
+    start, frames = longest_run(mask)
+    previous = records.get(variant)
+    if frames and (previous is None or frames > previous["frames"]):
+        end = start + frames - 1
+        records[variant] = {
+            "frames": frames, "model_index": model, "side": SIDES[side],
+            "first_display_frame": start, "last_display_frame": end,
+            "first_time_s": float(times[start]), "last_time_s": float(times[end]),
+        }
+    return frames
 
 
 def reference_data(data, shown):
@@ -257,8 +292,11 @@ def reference_data(data, shown):
     }
 
 
-def evaluate_case(name, rigs, instances, profile, physics_models=None):
-    data = motion(name)
+def evaluate_case(name, rigs, instances, profile, physics_models=None, *, data=None, label=None,
+                  provenance=None, mesh_repair=False, max_recovery_step_m=None):
+    custom_motion = data is not None
+    if data is None:
+        data = motion(name)
     times = data.timestamps_s
     shown = shown_frames(times, data.score_from)
     reference = reference_data(data, shown)
@@ -267,12 +305,20 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None):
     results, live = {}, {}
     rejection_reasons = {}
     hold_runs = {}
+    miss_runs = {}
+    longest_held, longest_missed, pin_categories = {}, {}, {}
+    displayed_times = times[shown]
     peak = 0.0
     sources = tuple(data.drives)
     if physics_models is not None:
         sources += ("physics",)
     for source in sources:
         variants = TRACK_VARIANTS[source]
+        if mesh_repair and source in REPAIR_VARIANTS:
+            repair_variant, _ = REPAIR_VARIANTS[source]
+            variants = (*variants, repair_variant)
+        else:
+            repair_variant = None
         track = []
         for variant in variants:
             results[variant] = {
@@ -285,8 +331,20 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None):
             }
             rejection_reasons[variant] = Counter()
             hold_runs[variant] = 0
+            if mesh_repair:
+                results[variant].update(
+                    states=[], partials=np.zeros(len(shown), dtype=int),
+                    first_partials=np.zeros((len(shown), len(SIDES)), dtype=bool),
+                    incompatible=np.zeros(len(shown), dtype=int),
+                )
+                miss_runs[variant] = 0
+            if variant == repair_variant:
+                results[variant]["recovery"] = []
+                pin_categories[variant] = Counter({"stretch": 0, "compression": 0, "plane_vertex": 0})
         for i, pair in enumerate(rigs):
             groups = {variant: [] for variant in variants}
+            states = {variant: [] for variant in variants} if mesh_repair else None
+            recovery = []
             markers = []
             for s, rig in enumerate(pair):
                 start = perf_counter()
@@ -306,31 +364,64 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None):
                     stop = stats["points"]["N3"]["candidate"]["stop"]
                 for variant in variants:
                     mapping = constrained if variant in ("mesh", "combined") else gauss
+                    repairing = variant == repair_variant
                     result = results[variant]
                     start = perf_counter()
-                    offsets, diagnostics = mapping(rig, sampled)
+                    if repairing:
+                        offsets, diagnostics = tracked(rig, sampled, max_recovery_step_m)
+                    else:
+                        offsets, diagnostics = mapping(rig, sampled)
                     profile["mesh_s"][variant] += perf_counter() - start
                     peak = max(peak, float(np.linalg.norm(offsets, axis=2).max()))
                     groups[variant].append(quantize(offsets))
                     reasons = [d["rejection"] for d in diagnostics]
-                    rejected = np.array([bool(reason) for reason in reasons])
+                    if repairing:
+                        status = np.array([TRACKING_STATUS[d["status"]] for d in diagnostics])
+                        recovery.append([d["recovery_limited"] for d in diagnostics])
+                    else:
+                        status = np.where([bool(reason) for reason in reasons], HELD, EXACT)
+                    rejected = status == HELD
                     weight = int(instances[i])
                     result["rejections"] += weight * rejected
                     result["landmark_proxy_conflicts"] += weight * (proxy_conflicts > 0)
-                    hold_runs[variant] = max(hold_runs[variant], longest_hold(rejected))
-                    if mapping is constrained:
+                    hold_length = (record_longest_run(longest_held, variant, rejected, displayed_times, i, s)
+                                   if mesh_repair else longest_hold(rejected))
+                    hold_runs[variant] = max(hold_runs[variant], hold_length)
+                    if repairing or mapping is constrained:
                         result["pin_strain_conflicts"] += weight * (pin_conflicts > 0)
-                    for reason in filter(None, reasons):
-                        rejection_reasons[variant][reason] += weight
+                    for frame, (reason, held) in enumerate(zip(reasons, rejected)):
+                        if held:
+                            recovery_limited = repairing and diagnostics[frame]["recovery_limited"]
+                            cause = "recovery step limited" if recovery_limited else reason
+                            rejection_reasons[variant][cause or "held"] += weight
+                    if mesh_repair:
+                        states[variant].append(status)
+                        partial = status == PARTIAL
+                        result["partials"] += weight * partial
+                        miss_length = record_longest_run(longest_missed, variant, status != EXACT, displayed_times, i, s)
+                        miss_runs[variant] = max(miss_runs[variant], miss_length)
+                        if i == 0:
+                            result["first_partials"][:, s] = partial
+                        if repairing:
+                            incompatible = np.asarray([d["incompatible_pins"] for d in diagnostics])
+                            for category in pin_categories[variant]:
+                                pin_categories[variant][category] += weight * sum(
+                                    d["pin_conflicts"][category] is not None for d in diagnostics
+                                )
+                            result["incompatible"] += weight * incompatible
                     if i == 0:
                         result["first_rejections"][:, s] = rejected
                         result["first_landmark_proxy_conflicts"][:, s] = proxy_conflicts
-                        if mapping is constrained:
+                        if repairing or mapping is constrained:
                             result["first_pin_strain_conflicts"][:, s] = pin_conflicts
                     if i == s == 0:
                         result["diagnostics"] = diagnostics
                         result["stop"] = stop
                         result["landmarks_m"] = sampled.tolist()
+                        if repairing or (mesh_repair and mapping is constrained):
+                            result["surface_landmarks_m"] = offsets[:, rig.points].tolist()
+                        if repairing:
+                            result["baseline"] = "combined" if source == "input" else "mesh"
                         if reference:
                             result["score_landmarks_m"] = landmarks[data.score_from:].tolist()
                             result["metrics"] = compare_trajectories(
@@ -339,8 +430,16 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None):
                             )
             for variant, offsets in groups.items():
                 results[variant]["mesh"].append(np.stack(offsets, axis=1))
+                if mesh_repair:
+                    results[variant]["states"].append(np.stack(states[variant], axis=1))
+                if variant == repair_variant:
+                    results[variant]["recovery"].append(np.stack(recovery, axis=1))
             track.append(np.stack(markers, axis=1))
         live[source] = pack_int16(track)
+    for repair_variant, _ in REPAIR_VARIANTS.values():
+        if repair_variant in results:
+            result = results[repair_variant]
+            results[result["baseline"]]["incompatible"] = result["incompatible"]
     for result in results.values():
         result["displacement"] = pack_int16(result.pop("mesh"))
         result["rejections"] = result["rejections"].tolist()
@@ -349,10 +448,23 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None):
         result["first_landmark_proxy_conflicts"] = result["first_landmark_proxy_conflicts"].tolist()
         result["pin_strain_conflicts"] = result["pin_strain_conflicts"].tolist()
         result["first_pin_strain_conflicts"] = result["first_pin_strain_conflicts"].tolist()
+        if mesh_repair:
+            result["statuses"] = pack_int16(result.pop("states"))
+            for key in ("partials", "first_partials", "incompatible"):
+                result[key] = result[key].tolist()
+        if "recovery" in result:
+            result["recovery_limited"] = pack_int16(result.pop("recovery"))
     profile["rejected_side_frames_by_reason"][name] = rejection_reasons
     profile["max_consecutive_held_frames"][name] = hold_runs
+    if mesh_repair:
+        profile["max_consecutive_full_target_missed_frames"][name] = miss_runs
+        profile["longest_held_intervals"][name] = longest_held
+        profile["longest_full_target_missed_intervals"][name] = longest_missed
+        profile["pin_conflict_side_frames_by_category"][name] = pin_categories
     return {
-        "label": SCENARIOS[name], "provenance": "Archived FEM and chest drive" if data.reference else "Synthetic pose",
+        "label": label or SCENARIOS.get(name, name),
+        "provenance": provenance or ("Archived FEM and chest drive" if data.reference else "Synthetic pose"),
+        "custom_motion": custom_motion,
         "time_s": times[shown].tolist(), "score_time_s": score_times.tolist(),
         "score_driver_mps2": driver.tolist(), "stop_s": data.stop_s,
         "reference": reference, "reference_quality": data.reference.quality if data.reference else None,
@@ -360,7 +472,8 @@ def evaluate_case(name, rigs, instances, profile, physics_models=None):
     }, peak
 
 
-def page(people, scenarios, experimental_v2=False):
+def page(people, scenarios, experimental_v2=False, *, motions=None, provenance=None, scenario_labels=None,
+         mesh_repair=False, max_recovery_step_m=None):
     start = perf_counter()
     cases = list(dict.fromkeys([(400.0, "none"), *(person(i)[:2] for i in range(people - 1))]))
     steps = FINE if people <= 16 else COARSE
@@ -373,6 +486,8 @@ def page(people, scenarios, experimental_v2=False):
         sources += ("physics",)
         physics_models = [[naturust.BiomechanicsV2(volume, condition, adult=True, side=side) for side in SIDES]
                           for volume, condition in cases]
+    if mesh_repair:
+        labels = {**labels, **dict(REPAIR_VARIANTS.values())}
     profile = {
         "setup_s": perf_counter() - start,
         "map_storage_bytes": sum(rig.mesh.storage_bytes for pair in rigs for rig in pair),
@@ -383,7 +498,15 @@ def page(people, scenarios, experimental_v2=False):
     }
     shown = [i % len(cases) for i in range(people)]
     instances = np.bincount(shown)
-    profiles = {name: evaluate_case(name, rigs, instances, profile, physics_models) for name in scenarios}
+    if mesh_repair:
+        for key in ("max_consecutive_full_target_missed_frames", "longest_held_intervals",
+                    "longest_full_target_missed_intervals", "pin_conflict_side_frames_by_category"):
+            profile[key] = {}
+    profiles = {name: evaluate_case(
+        name, rigs, instances, profile, physics_models, data=(motions or {}).get(name),
+        label=(scenario_labels or {}).get(name), provenance=(provenance or {}).get(name),
+        mesh_repair=mesh_repair, max_recovery_step_m=max_recovery_step_m,
+    ) for name in scenarios}
     data = {
         "people": shown, "shape": [steps[0] + 2, 4 * steps[1] + 1], "scale_m": SCALE_M,
         "legend_mm": nice_ceiling_mm(max(peak for _, peak in profiles.values())),
@@ -411,6 +534,23 @@ def page(people, scenarios, experimental_v2=False):
         name: {key: sum(value["pin_strain_conflicts"]) for key, value in case["variants"].items()}
         for name, (case, _) in profiles.items()
     }
+    if mesh_repair:
+        for scenario in ("longest_held_intervals", "longest_full_target_missed_intervals"):
+            for variants in profile[scenario].values():
+                for interval in variants.values():
+                    interval["volume_ml"], interval["condition"] = cases[interval["model_index"]]
+        profile["partial_side_frames"] = {
+            name: {key: sum(value["partials"]) for key, value in case["variants"].items()}
+            for name, (case, _) in profiles.items()
+        }
+        profile["full_target_missed_side_frames"] = {
+            name: {key: sum(value["partials"]) + sum(value["rejections"]) for key, value in case["variants"].items()}
+            for name, (case, _) in profiles.items()
+        }
+        profile["tracked_incompatible_side_frames"] = {
+            name: {key: sum(value["incompatible"]) for key, value in case["variants"].items()}
+            for name, (case, _) in profiles.items()
+        }
     profile.update(total_s=perf_counter() - start, bytes=len(text.encode("utf-8")),
                    people=people, unique_models=len(cases), vertices_per_side=len(rigs[0][0].vertices),
                    scenarios=list(scenarios), attachment_m=ATTACHMENT_M)
